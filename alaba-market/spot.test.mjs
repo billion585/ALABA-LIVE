@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {SpotHistory} from './src/engine/spotHistory.ts';
+import {brokerCheck,exposure} from './src/engine/exposure.ts';
+import {attachTicks,statement} from './src/engine/archive.ts';
+import {select,fit} from './src/engine/selection.ts';
+import {updateSetupOutcomesWithLiveTick as tick,registerGeneratedSetup as register} from './src/engine/setupOutcomeTracker.ts';
+import {DEFAULT_RISK_CONFIG as risk} from './src/engine/riskEngine.ts';
+import {createInitialDaemonPipelineState,collectFeedPair,validateFeedPair} from './src/engine/scalpDaemonPipeline.ts';
+import {runAllAcceptanceTests} from './src/engine/qaRunner.ts';
+const now=Date.now()-10;
+const q={bid:2000,ask:2000.2,mid:2000.1,spread:.2,symbol:'OANDA:XAUUSD',provider:'one',timestamp:now,
+  ageMs:0,isStale:false,sourceType:'REST_POLL',dataState:'LIVE_VERIFIED',validationStatus:'LIVE_VERIFIED'};
+const signal={symbol:q.symbol,provider:q.provider,feedSymbol:q.symbol,engineSource:'M1_10_STAGE',direction:'BUY',
+  generatedAt:now,regimeAtSignal:'TRENDING_BULLISH',entryPrice:q.ask,stopLossPrice:1998.2,tp1Price:2005,tp2Price:2007,tp3Price:2010,
+  confidenceScore:94,observedFill:true,status:'TRACKING_LIVE',spreadAtSignal:.2,plannedNetRR:2};
+const rows=Array.from({length:36},(_,i)=>({...signal,id:String(i),costR:.1,path:[[1,2,3]],
+  generatedAt:now-(36-i)*86400000,resolvedAt:now-(36-i)*86400000+10000,realizedR:i%2?1:1.3,status:'HIT_TP2'}));
+test('spot-only closed bars cannot be rewritten by a late quote',()=>{
+  const h=new SpotHistory(),time=Math.floor(now/60000)*60000;
+  for(const ts of [time-1000,time-500,time])assert.ok(h.observe({...q,timestamp:ts},time));
+  assert.ok(!h.observe({...q,timestamp:time-200},time));
+  assert.ok(!h.observe({...q,symbol:'EURUSD'},now));
+  assert.deepEqual(h.read(q.symbol,'1m',10).map(b=>b[5]),[2,1]);
+  assert.equal(h.read('TVC:GOLD','1m',1).length,0);
+});
+test('signals retain more than 600 observations',()=>{
+  let active=register([],{...signal,quote:{...q,timestamp:now-1000},generatedAt:now-1000}).records;
+  for(let i=1;i<=650;i++)active=tick(active,{...q,timestamp:now-1000+i}).records;
+  assert.equal(active[0].path.length,651);assert.ok(!active[0].truncated);
+});
+test('imported ticks isolated and unordered ticks rejected',()=>{
+  const r=rows[0],path=[[r.generatedAt,2000,2000.2],[r.resolvedAt,2001,2001.2]];
+  assert.deepEqual(attachTicks([r],[{...r,path}])[0].path,r.path);
+  assert.throws(()=>attachTicks([r],[{...r,path:path.reverse()}]));
+});
+test('statement includes commissions, swaps and fees and rejects duplicates',()=>{
+  const f={ticket:'t',symbol:'XAUUSD',closedAt:now,currency:'USD',grossUsd:10,swapUsd:-2,feesUsd:1,commissionUsd:8};
+  assert.deepEqual(statement([f]),{count:1,wins:0,net:-1,drawdown:1});
+  assert.throws(()=>statement([f,f]));
+});
+test('server recalculates risk and rejects understated exposure, bad steps and stale books',()=>{
+  const p={symbol:'XAUUSD',currency:'USD',feed:q.symbol,balance:10000,equity:9000,riskPercent:1,maxSpread:.35,
+    contractSize:100,lotStep:.05,minLotSize:.05,maxLotSize:2,leverage:100,defaultSlippage:.1,commissionPerLot:7};
+  const order={symbol:q.symbol,direction:'BUY',entryPrice:q.ask,stopLoss:1998.2,tp1:2005,tp2:2008,lots:.1,riskUsd:23.7};
+  assert.equal(brokerCheck(p,order,q,now),null);
+  assert.ok(brokerCheck(p,{...order,riskUsd:10},q,now));
+  assert.ok(brokerCheck(p,order,q,now+5001));
+  assert.equal(exposure(p,.11,2000,1998,.2),Infinity);
+  assert.ok(brokerCheck(null,order,q,now));
+});
+test('chronological fit rejects future leakage, duplicates and deterioration',()=>{
+  assert.ok(fit(rows,signal).allowed);
+  assert.ok(!fit(rows.slice(0,20),signal).allowed);
+  assert.ok(!fit(Array(40).fill(rows[0]),signal).allowed);
+  assert.ok(!fit(rows.map(r=>({...r,resolvedAt:now+1})),signal).allowed);
+  assert.ok(!fit(rows.map((r,i)=>i>30?{...r,realizedR:-2}:r),signal).allowed);
+});
+test('paper routing selects qualified leaders and abstains on noise, gaps or news',()=>{
+  const bars=Array.from({length:25},(_,i)=>({isClosed:true,timestamp:now-(25-i)*60000,
+    low:1999.1+(i-24)*.5,high:2000.2+(i-24)*.5,open:1999.2+(i-24)*.5,close:q.mid+(i-24)*.5,volume:14}));
+  const peer={...q,price:q.mid,symbol:'TVC:GOLD',provider:'two'};
+  const check=(b=bars,p=[peer],news={},r=[signal,...rows])=>select(r,signal.regimeAtSignal,q,b,p,{status:'LIVE',lastFetchedAt:now,...news},risk,now).pick;
+  assert.equal(check()?.signal.engineSource,'M1_10_STAGE');
+  assert.equal(check(bars,[peer],{},[signal,...rows].map(r=>({...r,engineSource:'AURA_CORE_V5'})))?.signal.engineSource,'AURA_CORE_V5');
+  assert.equal(check(bars,[{...peer,timestamp:now-2400}]),null);
+  assert.equal(check(bars,[{...peer,provider:'one (alias)'}]),null);
+  assert.equal(check(bars,[{...peer,provider:'synthetic'}]),null);
+  assert.equal(check(bars.slice(1)),null);assert.equal(check(bars,[]),null);
+  assert.equal(check(bars,[peer],{isBlackoutActive:true}),null);
+  assert.equal(check([...bars.slice(0,-1),{...bars.at(-1),high:2010}]),null);
+});
+test('missing peer cannot confirm a single data source',async()=>{
+  const pair=await collectFeedPair(q,{},0);
+  assert.equal(validateFeedPair(pair.feedA,pair.feedB,false).valid,false);
+});
+test('application acceptance suite',()=>{
+  const checks=runAllAcceptanceTests();
+  assert.ok(checks.length>=30);assert.deepEqual(checks.filter(x=>!x.passed).map(x=>x.testId),[]);
+});
+
+test('history restore validates all OHLC before replacing bars',()=>{
+  const h=new SpotHistory();h.observe(q,now);
+  const restored=new SpotHistory(), data=h.snapshot();
+  restored.restore(JSON.parse(JSON.stringify(data)),now);
+  assert.deepEqual(restored.read(q.symbol,'1m',1),h.read(q.symbol,'1m',1));
+  data[0].bars[0][1][0][3]=1;
+  assert.throws(()=>restored.restore(data,now));
+  assert.equal(restored.read(q.symbol,'1m',1)[0][3],q.mid);
+});
+test('daemon starts without claiming tests passed or repairs applied',()=>{
+  const report=createInitialDaemonPipelineState().selfHeal;
+  assert.equal(report.testsPassed,0);assert.equal(report.allPassed,false);assert.equal(report.patchApplied,false);
+});
+
+import {pickVenue,sourceTime} from './src/engine/feedRouter.ts';
+test('fresh fallback respects provider, pin, expiry and time skew',()=>{
+ const a='OANDA:XAUUSD', b='SWISSQUOTE:XAUUSD', now=10000;
+ const q={symbol:b,bid:2400,ask:2400.5,price:2400.25,spread:.5,provider:'fixture',timestamp:now};
+ assert.equal(pickVenue(a,{[b]:q},now,false),b);
+ assert.equal(pickVenue(a,{[b]:q},now,true),a);
+ assert.equal(pickVenue(a,{[b]:q},now+5001,false),a);
+ assert.equal(pickVenue(b,{[a]:{...q,symbol:a},[b]:q},now,false),b);
+ assert.equal(pickVenue(a,{[b]:{...q,symbol:a}},now,false),a);
+ assert.equal(sourceTime(12001,now),null);
+ assert.equal(sourceTime(4999,now),null);
+ assert.equal(sourceTime(11000,now),now);
+});
+
+import {continuous,settingsValid} from './paperService.ts';
+import {createInitialBotState,processCandidateForExecution,updatePositionsWithQuote} from './src/engine/botEngine.ts';
+import {calculatePreciseSetupLevels} from './src/engine/riskEngine.ts';
+import {commentary} from './openaiAudit.ts';
+import {snapshot} from './src/engine/auditSnapshot.ts';
+test('paper account preserves equity offset, caps size and books partial exits',()=>{
+ const r={...risk,equity:9200,lotCap:.05};
+ const book={...q,timestamp:Date.now()};
+ assert.ok(settingsValid(r));assert.ok(!settingsValid({...r,lotCap:.015}));
+ const levels=calculatePreciseSetupLevels('BUY',book.ask,1998.2,.2,r);
+ assert.equal(levels.positionSizeLots,.05);
+ let bot=updatePositionsWithQuote(createInitialBotState(10000,9200),book);
+ assert.equal(bot.equity,9200);
+ bot=processCandidateForExecution(bot,{id:'demo',status:'BUY QUALIFIED',quoteSnapshot:book,levels},r);
+ assert.equal(bot.positions[0].initialLots,.05);
+ const advance=bid=>updatePositionsWithQuote(bot,{...book,bid,ask:bid+.2,mid:bid+.1,timestamp:Date.now()});
+ bot=advance(levels.tp1Price);
+ assert.ok(bot.positions[0].tp1Hit&&bot.positions[0].stopLoss>=book.ask);
+ bot=advance(levels.tp3Price);
+ assert.equal(bot.closedTrades[0].status,'CLOSED_TP3');
+ assert.equal(bot.equity,bot.balance-800);
+ assert.equal(+(bot.balance-10000).toFixed(2),bot.closedTrades[0].realizedPnL);
+});
+test('server history rejects gaps, singleton and unclosed minutes',()=>{
+ const h=new SpotHistory(),t=Math.floor(Date.now()/60000)*60000;
+ for(const delta of [-180000,-179000,-120000,-60000,-59000,0])h.observe({...q,timestamp:t+delta},t+delta);
+ assert.equal(continuous(h,q.symbol,'1m',60000,t).length,1);
+});
+test('offline audit suppresses stale levels and optional commentary excludes account values',async()=>{
+ const c={quoteSnapshot:{...q,isStale:true},gateResults:[],balance:1234567,levels:{positionSizeLots:1}};
+ assert.equal(snapshot(c).gateAuditSummary,'Data blocked');
+ assert.equal(await commentary(c,'fixture','demo',async(url,opts)=>{
+ assert.ok(!opts.body.includes('1234567'));assert.equal(JSON.parse(opts.body).store,false);
+ return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Snapshot'}]}]});
+ }),'Snapshot');
+});
+
+test('five-engine parity in daylight and rollover protection at night',()=>{
+ const real=Date.now;
+ try{
+   for(const h of [0,8,14,19,22]){
+     Date.now=()=>Date.UTC(2026,11,15,h,24,30);
+     const check=runAllAcceptanceTests().find(x=>x.testId==='TC-29');
+     assert.equal(check.passed,true,h+' '+check.diagnosticDetails);
+     assert.equal(check.expectedStatus,h<1||h>=21?'NO QUALIFIED SETUP':'BUY QUALIFIED');
+   }
+ }finally{Date.now=real}
+});
+
+import {installPaper} from './paperService.ts';
+import {writeFileSync,readFileSync,unlinkSync} from 'node:fs';
+test('background worker restores a paused account, manages TP1 and closes the runner after restart',t=>{
+  t.mock.timers.enable({apis:['setInterval','setTimeout']});
+  const file='node_modules/.paper-fixture-'+process.pid+'.json';
+  const book={...q,timestamp:Date.now()};
+  const levels=calculatePreciseSetupLevels('BUY',book.ask,1998.2,.2,risk);
+  const bot=processCandidateForExecution(createInitialBotState(),{id:'test',status:'BUY QUALIFIED',quoteSnapshot:book,levels},risk);
+  bot.enabled=false;
+  writeFileSync(file,JSON.stringify({version:1,bot,risk:{...risk,equity:10000,lotCap:1},source:q.provider,entries:1,revision:0,rows:[]}));
+  t.after(()=>unlinkSync(file));
+  let price=levels.tp1Price,ts=Date.now()-200;
+  const launch=()=>installPaper({get(){},post(){}},new SpotHistory(),()=>({[q.symbol]:{...book,price,bid:price,ask:price+.2,timestamp:ts}}),()=>null,34180,file);
+  launch();t.mock.timers.tick(1000);
+  const restored=()=>JSON.parse(readFileSync(file,'utf8')).bot;
+  assert.equal(restored().positions[0].tp1Hit,true);
+  assert.ok(restored().positions[0].stopLoss>=book.ask);
+  t.mock.timers.reset();t.mock.timers.enable({apis:['setInterval','setTimeout']});
+  price=levels.tp3Price;ts=Date.now();
+  launch();t.mock.timers.tick(1000);
+  assert.equal(restored().closedTrades[0].status,'CLOSED_TP3');
+  assert.equal(restored().positions.length,0);
+  assert.equal(restored().enabled,false);
+});
+
+import {forward} from './src/engine/forward.ts';
+test('MT5 repairs a missing minute inside a full archive without repainting existing observations',()=>{
+  const h=new SpotHistory(),t=Math.floor(Date.now()/60000)*60000;
+  const symbol='MT5:XAUUSD';
+  for(let i=1500;i>=0;i--){
+    if(i===2)continue;
+    for(const ms of [0,100]){
+      const timestamp=t-i*60000+ms;
+      h.observe({...q,symbol,timestamp},timestamp);
+    }
+  }
+  const rows=[3,2,1,0].map(i=>[t-i*60000,2000,2003,1999,2002,12]);
+  assert.equal(continuous(h,symbol,'1m',60000,t).length,1);
+  assert.equal(h.seedMT5('1m',rows,t,'one'),1);
+  assert.equal(h.seedMT5('1m',rows,t,'one'),0);
+  assert.equal(h.read(symbol,'1m',1500).length,1500);
+  assert.deepEqual(h.read(symbol,'1m',4).map(b=>b[4]),[2000.1,2002,2000.1,2000.1]);
+  assert.equal(continuous(h,symbol,'1m',60000,t).length,299);
+});
+test('forward metrics include losses and distinguish an empty history',()=>{
+ assert.equal(forward([]).lower,null);
+ const sample=forward([3,-5,4].map((realizedPnL,i)=>({realizedPnL,closeTime:i+1})));
+ assert.equal(sample.wins,2);assert.equal(sample.drawdown,5);assert.equal(sample.profitFactor,1.4);
+ assert.ok(sample.lower>0&&sample.lower<2/3);
+ assert.equal(forward(Array.from({length:20},(_,i)=>({closeTime:i+1,realizedPnL:-1}))).drift,true);
+});
+test('MT5 seed accepts older complete bars only and preserves observed prices',()=>{
+ const h=new SpotHistory(),t=Math.floor(Date.now()/60000)*60000;
+ const symbol='MT5:XAUUSD';
+ h.observe({...q,symbol,timestamp:t},t);
+ const bar=[t-60000,2000,2002,1999,2001,20];
+ assert.equal(h.seedMT5('1m',[bar],t,'other'),0);
+ assert.equal(h.seedMT5('1m',[bar,[t,...bar.slice(1)]],t,'one'),1);
+ assert.equal(h.seedMT5('1m',[bar],t,'one'),0);
+ assert.equal(h.read(symbol,'1m',5)[1][4],2000.1);
+});
+
+import {confirmation} from './src/engine/paperConsensus.ts';
+test('paper route rejects duplicate engines, conflicting signals, stale paths and weak follow through',()=>{
+ const one={DECISION_ENGINE:'BUY'},two={...one,M1_10_STAGE:'BUY'};
+ const s={...signal,path:[[now-2000,1999.7,1999.9],[now-1000,1999.8,2000],[now,2000,2000.2]]};
+ assert.equal(confirmation(two,s,q),null);
+ assert.ok(confirmation(two,s,{...q,bid:1999.99}));
+ assert.ok(confirmation(two,{...s,path:[s.path[0],[now-1000,1999.8,2000.21],s.path[2]]},q));
+ assert.ok(confirmation(two,{...s,path:s.path.map(([t,b,a],i)=>[now-2+i,b,a])},q));
+ assert.ok(confirmation(one,s,q));
+ assert.ok(confirmation({...two,AURA_CORE_V5:'SELL'},s,q));
+ assert.ok(confirmation(two,{...s,truncated:true},q));
+ assert.ok(confirmation(two,{...s,path:s.path.map(([t])=>[t,2000,2000.2])},q));
+ assert.ok(confirmation(two,{...s,path:[s.path[0],s.path[2],s.path[2]]},q));
+});
+test('limit retest must be reachable and a protected gap is never a manual close',()=>{
+ const book={...q,timestamp:Date.now()-200};
+ const setup={...signal,quote:book,zoneLabel:'LIMIT_ON_RETEST',setupFingerprint:'audit'};
+ assert.equal(register([],{...setup,entryPrice:2000.1}).created,null);
+ const records=register([],setup).records;
+ const move=(r,bid,ms)=>tick(r,{...book,bid,ask:bid+.2,mid:bid+.1,timestamp:book.timestamp+ms}).records;
+ const armed=move(records,2000.32,10);
+ assert.equal(move(armed,2000.1,20)[0].status,'BE_SLIPPAGE');
+ assert.equal(move(armed,2000.1,20)[0].realizedR,-.05);
+ const locked=move(records,2001.6,10);
+ assert.equal(move(locked,2001.36,20)[0].status,'PROFIT_LOCK');
+});
+
+import {momentumGate,impulse} from './src/engine/impulse.ts';
+for(const side of ['BUY','SELL'])test(side+' momentum rejects retracement and incomplete evidence',()=>{
+ const d=side==='BUY'?1:-1;
+ const bars=Array.from({length:25},(_,i)=>{
+   const close=q.mid+d*(i-24)*.5,open=close-d*.9;
+   return {isClosed:true,timestamp:now-(25-i)*60000,open,close,high:Math.max(close,open)+.1,low:Math.min(close,open)-.1,volume:14};
+ });
+ assert.equal(momentumGate(bars,side,now,q),null);
+ assert.equal(impulse(bars,side,now),null);
+ assert.ok(momentumGate(bars,side,now,{...q,timestamp:now-1}));
+ assert.ok(momentumGate(bars,side,now,{...q,mid:q.mid-d*.4,bid:q.bid-d*.4,ask:q.ask-d*.4}));
+ assert.ok(momentumGate(bars,side,now+60000,q));
+ assert.ok(momentumGate(bars.slice(1),side,now,q));
+ assert.equal(momentumGate([...bars,{isClosed:false,high:9999}],side,now,q),null);
+ bars[7].high=Infinity;
+ assert.ok(momentumGate(bars,side,now,q));
+});

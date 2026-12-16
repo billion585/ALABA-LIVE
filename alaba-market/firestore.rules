@@ -1,0 +1,119 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTradeEntry(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'setupId', 'symbol', 'direction', 'entryPrice', 'exitPrice',
+        'stopLoss', 'tp1', 'tp2', 'lots', 'entrySlippage', 'exitSlippage',
+        'spreadAtEntry', 'realizedPnL', 'rMultiple', 'tp1Hit', 'tp2Hit',
+        'closeReason', 'session', 'executionMode', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'setupId', 'symbol', 'direction', 'entryPrice', 'exitPrice',
+        'stopLoss', 'tp1', 'tp2', 'lots', 'entrySlippage', 'exitSlippage',
+        'spreadAtEntry', 'realizedPnL', 'rMultiple', 'tp1Hit', 'tp2Hit',
+        'closeReason', 'session', 'executionMode', 'createdAt'
+      ])
+      && data.userId == request.auth.uid
+      && data.userId == userId
+      && isValidId(data.userId)
+      && data.setupId is string && data.setupId.size() >= 1 && data.setupId.size() <= 128
+      && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+      && data.direction in ['BUY', 'SELL']
+      && data.entryPrice is number && data.entryPrice > 0 && data.entryPrice < 100000
+      && data.exitPrice is number && data.exitPrice > 0 && data.exitPrice < 100000
+      && data.stopLoss is number && data.stopLoss > 0 && data.stopLoss < 100000
+      && data.tp1 is number && data.tp1 > 0 && data.tp1 < 100000
+      && data.tp2 is number && data.tp2 > 0 && data.tp2 < 100000
+      && data.lots is number && data.lots > 0 && data.lots <= 50
+      && data.entrySlippage is number && data.entrySlippage >= -50 && data.entrySlippage <= 50
+      && data.exitSlippage is number && data.exitSlippage >= -50 && data.exitSlippage <= 50
+      && data.spreadAtEntry is number && data.spreadAtEntry >= 0 && data.spreadAtEntry <= 20
+      && data.realizedPnL is number && data.realizedPnL >= -1000000 && data.realizedPnL <= 1000000
+      && data.rMultiple is number && data.rMultiple >= -50 && data.rMultiple <= 100
+      && data.tp1Hit is bool
+      && data.tp2Hit is bool
+      && data.closeReason is string && data.closeReason.size() >= 1 && data.closeReason.size() <= 64
+      && data.session in ['ASIAN', 'LONDON', 'NEW_YORK', 'OVERLAP']
+      && data.executionMode in ['PAPER', 'WEBHOOK_BRIDGE']
+      && data.createdAt == request.time;
+    }
+
+    function isValidDailyQuota(data, userId, dateKey) {
+      return data.keys().hasAll([
+        'userId', 'dateKey', 'approvedCount', 'tradesExecuted', 'totalPnL', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'dateKey', 'approvedCount', 'tradesExecuted', 'totalPnL', 'updatedAt'
+      ])
+      && data.userId == request.auth.uid
+      && data.userId == userId
+      && isValidId(data.userId)
+      && data.dateKey == dateKey
+      && isValidDateKey(data.dateKey)
+      && data.approvedCount is number && data.approvedCount >= 0 && data.approvedCount <= 20
+      && data.tradesExecuted is number && data.tradesExecuted >= 0 && data.tradesExecuted <= 500
+      && data.totalPnL is number && data.totalPnL >= -1000000 && data.totalPnL <= 1000000
+      && data.updatedAt == request.time;
+    }
+
+    match /users/{userId}/trades/{tradeId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(tradeId);
+      allow list: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(tradeId)
+        && isValidTradeEntry(incoming(), userId);
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tradeId);
+    }
+
+    match /users/{userId}/dailyQuotas/{dateKey} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidDateKey(dateKey);
+      allow list: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidDateKey(dateKey)
+        && isValidDailyQuota(incoming(), userId, dateKey);
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidDateKey(dateKey)
+        && isValidDailyQuota(incoming(), userId, dateKey)
+        && incoming().userId == existing().userId
+        && incoming().dateKey == existing().dateKey
+        && incoming().diff(existing()).affectedKeys().hasOnly(['approvedCount', 'tradesExecuted', 'totalPnL', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidDateKey(dateKey);
+    }
+  }
+}

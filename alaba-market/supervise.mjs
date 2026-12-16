@@ -1,0 +1,40 @@
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {setTimeout as wait} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import net from 'node:net';
+process.chdir(fileURLToPath(new URL('.',import.meta.url)));
+const host='127.0.0.1',port=3000;
+const available=net.createServer();
+available.listen(port,host);
+await once(available,'listening');
+await new Promise(resolve=>available.close(resolve));
+let child,stopping=false;
+function stop(){stopping=true;child?.kill()}
+process.once('SIGTERM',stop);process.once('SIGINT',stop);
+let backoff=3000;
+while(!stopping){
+  child=spawn(process.execPath,['--import','tsx','server.ts','--port',String(port)],{windowsHide:true,stdio:'inherit',
+    env:{...process.env,PORT:String(port),NODE_ENV:'production',HOST:host,MT5_READ_ONLY:'1',SPOT_RECORD_ALWAYS:'1'}});
+  const current=child;
+  let ended=false,failures=0;
+  current.once('exit',()=>{ended=true});
+  current.once('error',()=>{ended=true});
+  console.log(new Date().toISOString(),'Supervising local paper server',current.pid);
+  while(!ended&&!stopping){
+    await wait(10000);
+    if(ended||stopping)break;
+    try{
+      const r=await fetch('http://127.0.0.1:3000/api/paper',{signal:AbortSignal.timeout(5000)});
+      const report=await r.json();
+      if(!r.ok||!report.beat||Math.abs(Date.now()-report.beat)>15000)throw Error();
+      failures=0;backoff=3000;
+    }catch{
+      console.warn(new Date().toISOString(),'Missing worker heartbeat',++failures);
+      if(failures>=4&&!ended&&!stopping)current.kill();
+    }
+  }
+  if(stopping)break;
+  console.warn(new Date().toISOString(),'Server exited. Retry in ms',backoff);
+  await wait(backoff);backoff=Math.min(120000,backoff*2);
+}

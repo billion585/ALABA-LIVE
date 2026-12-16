@@ -1,0 +1,11 @@
+.god-eye{margin:12px 0;border:1px solid #296863;border-radius:18px;background:radial-gradient(ellipse at top left,#0d424b88,transparent 60%),linear-gradient(115deg,#0b1d28,#141732);box-shadow:0 5px 28px #02081766,inset 0 1px 0 #70fff218;color:#bed3e7;font:12px/1.5 system-ui}
+.god-eye summary{display:flex;gap:10px 20px;align-items:center;padding:14px 18px;flex-wrap:wrap;cursor:pointer}
+.god-eye summary:focus-visible{outline:2px solid #63f0dd;border-radius:18px}
+.eye-brand{letter-spacing:2px;font-weight:850;color:#92fff2;display:flex;gap:12px;align-items:center}
+.eye-brand i{display:block;width:25px;height:25px;border-radius:75% 8%;transform:rotate(45deg);border:1px solid #77f7d8;box-shadow:0 0 14px #58ffd244;background:radial-gradient(circle,#ebfff9 8%,#77f7d8 14%,#1f937b 32%,transparent 36%);animation:eye-pulse 3s ease-in-out infinite alternate}
+.god-eye b{color:#ffd69e}.god-eye em{margin-left:auto;color:#cabefa;font-style:normal}.god-eye strong{color:#94fff0}.god-eye a{color:#cfc6ff;text-decoration:underline}
+.eye-info{display:grid;grid-template-columns:1fr 1fr 1.5fr;gap:16px;padding:16px 20px;border-top:1px solid #374b62;overflow-wrap:anywhere}
+.eye-info p{margin:5px 0}.god-eye summary:hover{background:#ffffff06;border-radius:18px}
+@keyframes eye-pulse{to{box-shadow:0 0 19px #58ffcfab}}
+@media(max-width:760px){.eye-info{grid-template-columns:1fr}.god-eye summary{display:grid;grid-template-columns:1fr 1fr;font-size:11px;gap:10px;padding:12px}.eye-brand{letter-spacing:1px}.god-eye em{margin:0}}
+@media(prefers-reduced-motion:reduce){.eye-brand i{animation:none}}

@@ -1,0 +1,49 @@
+:root{color-scheme:dark}
+.terminal{--sea:#68efd3;--peach:#ffc185;background:radial-gradient(ellipse at 20% 0,#12333955,transparent 46%),#070d17;color:#e5f0fb}
+.terminal header{background:#090f1df7;gap:15px;flex-wrap:wrap;padding:14px 3vw;border-bottom:1px solid #273342}
+.terminal header nav{gap:4px}
+.terminal header nav button{border-radius:10px;padding:9px 10px;transition:.2s}
+.terminal header nav button:hover,.terminal header nav button.text-amber-400{background:#203442;color:var(--sea)}
+.terminal button{cursor:pointer;transition:background .18s,color .18s,transform .18s}
+.terminal button:disabled{cursor:not-allowed}
+.terminal button:active:not(:disabled){transform:scale(.97)}
+.terminal :focus-visible{outline:2px solid var(--sea);outline-offset:4px}
+.terminal main{max-width:1440px;padding:16px 3vw 44px}
+.terminal main :is(.rounded-lg,.rounded-xl).bg-slate-900{background:linear-gradient(135deg,#131f30,#0d1523);border-color:#223144;border-radius:17px}
+.terminal main .text-slate-500{color:#93a5bf}
+.terminal main .bg-slate-950{background-color:#090f1b}
+.terminal main .bg-slate-800{background-color:#1c2b3b}
+.deck{width:min(94%,1354px);margin:20px auto 0;border-radius:22px;overflow:hidden;background:radial-gradient(ellipse at top left,#14424283,transparent 58%),linear-gradient(100deg,#0e1c29,#111b2b 60%,#211f38);border:1px solid #314452;box-shadow:0 16px 55px #03071250}
+.deck-row{display:grid;grid-template-columns:1fr 1.18fr 1fr;padding:22px 0}
+.deck-row>div{padding:0 clamp(17px,2.2vw,35px);min-width:0}
+.deck-row>div+div{border-left:1px solid #cde8ff1c}
+.deck-kicker,.deck-actions,.deck-book,.deck button{display:flex;gap:9px;align-items:center}
+.deck-kicker,.deck-book{font-size:11px;letter-spacing:1.3px;font-weight:650;color:#aac2d3;text-transform:uppercase}
+.deck-kicker>:last-child{margin-left:auto}
+.deck-kicker>div{display:flex;gap:3px}
+.deck-price>strong{display:block;font-size:clamp(30px,3vw,46px);line-height:1.2;letter-spacing:-1.5px;font-variant-numeric:tabular-nums;margin:6px 0;color:#fff4de}
+.deck .mint,.deck-kicker svg{color:var(--sea)}
+.deck .peach{color:var(--peach)}
+.deck-sub,.deck-actions{color:#afc1d5;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
+.deck-book{margin-top:10px;letter-spacing:.4px;flex-wrap:wrap}
+.deck-book b{color:var(--sea);font:600 13px monospace}
+.deck-book b:last-child{color:#ffbeae}
+.deck button{background:#ffffff09;border:1px solid #ffffff17;border-radius:9px;padding:6px 10px;color:#e2ebf5;font-weight:600;font-size:12px;white-space:nowrap}
+.deck button:hover,.deck button[aria-pressed=true]{background:#65ead51a;color:#83ffe7;border-color:#67efd54f}
+.deck .paper-switch{background:#a39eff20;border-color:#c6baff44;color:#dbd6ff}
+.deck-run>strong{display:block;font-size:17px;line-height:1.28;letter-spacing:-.3px;margin:11px 0;color:white}
+.deck-actions{flex-wrap:wrap;padding:12px 22px;background:#060e1866;border-top:1px solid #ffffff14}
+.deck-actions>span{margin-right:auto}
+.tape>svg,.empty-tape{width:100%;height:78px;margin:4px 0;cursor:crosshair;background-size:100% 24px;background-image:linear-gradient(#d9f2ff0d 1px,transparent 1px)}
+.empty-tape{display:grid;place-items:center;color:#91a7c0;font-size:12px}
+.tape progress{height:4px;display:block;width:100%;accent-color:var(--sea);margin-top:6px}
+.tape button{padding:3px 6px;font-size:10px}
+.venue-list{display:flex;flex-wrap:wrap;padding:12px 22px;gap:10px}
+.venue-list button{flex:1;flex-direction:column}
+.venue-list small{color:#9bb1c5}
+.deck-settings{max-width:1354px;width:94%;margin:12px auto;background:#101b2a;border:1px solid #2a4055;border-radius:16px;overflow:hidden}
+.deck-settings>div,.deck-settings>div>div{flex-wrap:wrap;max-width:100%}
+.deck-settings select{max-width:100%}
+@media(max-width:990px){.deck-row{grid-template-columns:1fr 1fr;row-gap:20px}.deck-row .deck-run{grid-column:1/-1;border-left:0}.terminal header{position:relative;top:auto}.terminal header>div{flex-wrap:wrap;max-width:100%}}
+@media(max-width:640px){.deck-row{grid-template-columns:1fr}.deck-row>div+div{border:0}.deck-actions{padding:12px}.deck-actions>span{order:5;width:100%}.terminal header{padding:12px}.terminal header>div>button{padding:7px;font-size:11px}.terminal header>div{gap:5px}.terminal main{overflow-x:hidden}.terminal main>div{min-width:0}.terminal main table{font-size:11px}.deck-kicker{letter-spacing:.6px}}
+@media(prefers-reduced-motion:reduce){.terminal *{transition:none!important;animation:none!important}}

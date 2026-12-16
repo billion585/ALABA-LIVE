@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "TradeJournalEntry": {
+      "title": "TradeJournalEntry",
+      "description": "Persisted gold scalping trade record with execution slippage, TP hit ratios, and session attribution.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "setupId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "entryPrice": {
+          "type": "number"
+        },
+        "exitPrice": {
+          "type": "number"
+        },
+        "stopLoss": {
+          "type": "number"
+        },
+        "tp1": {
+          "type": "number"
+        },
+        "tp2": {
+          "type": "number"
+        },
+        "lots": {
+          "type": "number"
+        },
+        "entrySlippage": {
+          "type": "number"
+        },
+        "exitSlippage": {
+          "type": "number"
+        },
+        "spreadAtEntry": {
+          "type": "number"
+        },
+        "realizedPnL": {
+          "type": "number"
+        },
+        "rMultiple": {
+          "type": "number"
+        },
+        "tp1Hit": {
+          "type": "boolean"
+        },
+        "tp2Hit": {
+          "type": "boolean"
+        },
+        "closeReason": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "session": {
+          "type": "string",
+          "enum": ["ASIAN", "LONDON", "NEW_YORK", "OVERLAP"]
+        },
+        "executionMode": {
+          "type": "string",
+          "enum": ["PAPER", "WEBHOOK_BRIDGE"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "setupId",
+        "symbol",
+        "direction",
+        "entryPrice",
+        "exitPrice",
+        "stopLoss",
+        "tp1",
+        "tp2",
+        "lots",
+        "entrySlippage",
+        "exitSlippage",
+        "spreadAtEntry",
+        "realizedPnL",
+        "rMultiple",
+        "tp1Hit",
+        "tp2Hit",
+        "closeReason",
+        "session",
+        "executionMode",
+        "createdAt"
+      ]
+    },
+    "DailySessionQuota": {
+      "title": "DailySessionQuota",
+      "description": "Persisted per-day AURA quota counter and session PnL summary for a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "approvedCount": {
+          "type": "number"
+        },
+        "tradesExecuted": {
+          "type": "number"
+        },
+        "totalPnL": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "approvedCount",
+        "tradesExecuted",
+        "totalPnL",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/trades/{tradeId}": {
+      "schema": {
+        "$ref": "#/entities/TradeJournalEntry"
+      },
+      "description": "User-owned persisted trade journal entries for session analytics and expectancy auditing."
+    },
+    "/users/{userId}/dailyQuotas/{dateKey}": {
+      "schema": {
+        "$ref": "#/entities/DailySessionQuota"
+      },
+      "description": "User-owned daily AURA setup quota and realized session PnL records."
+    }
+  }
+}

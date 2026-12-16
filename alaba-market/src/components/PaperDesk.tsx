@@ -1,0 +1,79 @@
+import React,{useEffect,useState} from 'react';
+import type {MarketQuote,Position,AccountRiskConfig} from '../types/trading';
+import {usable} from '../engine/evidence';
+
+export type Report={observation?:string;contract:import('../types/trading').InstrumentSpecs;closedTrades:Position[];dailyRealizedPnL:number;executionLogs:string[];votes:Record<string,string>;forward?:{n:number;lower:number|null;days:number;expectancy:number|null;profitFactor:number|null;drawdown:number;drift:boolean};enabled:boolean;positions:Position[];latest:Position[];beat:number;quote:MarketQuote|null;reason:string;
+  minutes:number;risk:AccountRiskConfig;entries:number;samples:number;tracking:number;balance:number;equity:number;
+  total:number;wins:number;net:number;revision:number};
+const usd=(v:number)=>'$'+v.toFixed(2);
+export function TradeTrack({position:p,quote:q}:{position:Position;quote:MarketQuote|null}){
+  const sign=p.direction==='BUY'?1:-1;
+  const fresh=q&&q.symbol===p.symbol&&usable(q);
+  const mark=fresh?(sign===1?q.bid:q.ask):p.currentPrice;
+  const next=p.tp2Hit?p.tp3:p.tp1Hit?p.tp2:p.tp1;
+  const locked=sign*(p.stopLoss-p.entryPrice)>=0;
+  return <article className="mt-3 rounded-xl bg-slate-950 p-4 text-xs text-slate-200">
+    <div className="flex justify-between gap-2 flex-wrap"><b>{p.direction} · {p.symbol} · {p.remainingLots} / {p.initialLots} lots</b>
+    <span>{fresh?'Exit quote '+usd(mark)+' · '+(Date.now()-q.timestamp)+' ms':'Quote stale · last mark '+usd(mark)}</span></div>
+    <progress className="w-full my-3 accent-teal-400" max={1} value={Math.max(0,Math.min(1,(mark-p.entryPrice)/(p.tp3-p.entryPrice)))}/>
+    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+    {['Entry','Stop',locked?'BE reached':'BE pending','TP1','TP2','TP3'].map((label,i)=>
+      <div key={label} className={[true,false,locked,p.tp1Hit,p.tp2Hit,p.tp3Hit][i]?'text-teal-300':'text-slate-400'}>
+        {label}<br/>{usd([p.entryPrice,p.stopLoss,p.entryPrice,p.tp1,p.tp2,p.tp3][i])}</div>)}</div>
+    <p className="mt-3">{fresh?'To next target '+usd(Math.max(0,sign*(next-mark))):'Last update'} · Open {usd(p.unrealizedPnL)} · Realized {usd(p.realizedPnL)} · Original stop {usd(p.originalStopLoss)}</p>
+  </article>
+}
+const fields={balance:'Balance USD',equity:'Equity USD',lotCap:'Lot cap (0.01 step)',maxRiskPerTradePercent:'Risk % (max 4)',maxAllowedSpreadUSD:'Max spread USD',minNetRewardRisk:'Minimum net R'};
+export function usePaper(){
+  const [data,set]=useState<Report|null>(null),[error,message]=useState(''),[offline,fail]=useState(false);
+  useEffect(()=>{
+    let active=true,busy=false;
+    async function tick(){
+      if(busy)return;busy=true;
+      try{
+        const r=await fetch('/api/paper',{cache:'no-store',signal:AbortSignal.timeout(3500)});
+        if(!r.ok)throw Error();
+        const d=await r.json();
+        if(active){set(prev=>prev&&prev.revision>d.revision?prev:prev&&prev.revision===d.revision?{...d,risk:prev.risk,contract:prev.contract}:d);fail(Date.now()-d.beat>5000)}
+      }catch{if(active)fail(true)}finally{busy=false}
+    }
+    void tick();const timer=setInterval(tick,1000);
+    return ()=>{active=false;clearInterval(timer)}
+  },[]);
+  async function change(update:object){
+    try{
+      const r=await fetch('/api/paper',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...update,revision:data?.revision})});
+      message(r.ok?'Saved':r.status===409?'State changed or archive blocked. Check status.':'Check risk limits and lot step.');
+      return r.ok;
+    }catch{message('Server unavailable');return false}
+  }
+  return {data,change,error,offline};
+}
+export function PaperDesk({paper}:{paper:ReturnType<typeof usePaper>}){
+  const {data,change,error,offline}=paper;
+  const [draft,edit]=useState<{revision:number;values:Record<string,string>}>({revision:-1,values:{}});
+  if(!data)return <div className="p-2 text-xs text-slate-400">{offline?'Background paper account unavailable':'Checking paper service'}</div>;
+  const d=data;
+  return <section className="rounded-xl border border-slate-700 bg-slate-900 my-3 p-4 text-xs text-slate-300" data-testid="paper-server">
+    <div className="flex gap-3 flex-wrap items-center">
+    <b className="text-teal-300">SERVER PAPER · {offline?'OFFLINE':d.enabled?'AUTO':'PAUSED'}</b>
+    <span>Balance {usd(d.balance)} · Equity {usd(d.equity)} · {d.risk.lotCap} lot cap</span>
+    <span>{d.entries}/5 today · {d.total} closed · {d.total?(100*d.wins/d.total).toFixed(1)+'% wins':'No win rate yet'} · {usd(d.net)} closed P&amp;L</span>
+    <button disabled={offline} onClick={()=>change({enabled:!d.enabled})} className="ml-auto text-teal-200 border border-teal-800 rounded-lg px-3 py-2">{d.enabled?'Pause server entries':'Resume server entries'}</button></div>
+    <p className="mt-2">{offline?'Updates interrupted':d.reason} · {d.quote&&usable(d.quote)?d.quote.symbol+' '+usd(d.quote.mid):'No fresh book'} · {d.minutes} closed M1 · {d.tracking} shadow setups · {d.samples} complete samples</p>
+    {!offline&&d.quote&&usable(d.quote)&&d.observation&&<p className="text-xs text-slate-400">M1 research only / {d.observation} / No execution authority</p>}
+    {d.forward&&<details className="mt-2"><summary className="text-teal-300 cursor-pointer">Forward evidence / {d.forward.n} closed paper trades across {d.forward.days} UTC days</summary>
+    <p className="mt-2">Mean per trade {d.forward.expectancy===null?'--':usd(d.forward.expectancy)} / Profit factor {d.forward.profitFactor?.toFixed(2)??'--'} / Closed-trade drawdown {usd(d.forward.drawdown)} / Wilson 95% lower win-rate bound {d.forward.lower===null?'--':(100*d.forward.lower).toFixed(1)+'%'}</p>
+    <p>Paper fills only. Correlated trades can overstate confidence. {d.forward.drift?'Last 20 trades are nonpositive. New entries cool down for 24 hours.':''}</p></details>}
+    {d.positions.map(position=><TradeTrack key={position.id} position={position} quote={offline?null:d.quote}/>)}
+    <details className="mt-2"><summary className="cursor-pointer text-violet-300">Edit server capital &amp; lot cap · Recent trades</summary>
+    <p className="my-2">One paper account across all five engines. Pause server entries and wait until flat to edit. Risk sizing can reduce lots. Existing stops remain active when paused.</p>
+    <form key={d.revision} onSubmit={e=>{e.preventDefault();void change({settings:Object.fromEntries([...new FormData(e.currentTarget)].map(([k,v])=>[k,Number(v)]))})}}>
+    <fieldset disabled={offline||d.enabled||!!d.positions.length} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+    {(Object.keys(fields) as (keyof typeof fields)[]).map(k=><label key={k}>{fields[k]}
+      <input className="block w-full p-2 bg-slate-800 rounded" name={k} type="number" required min="0.01" step="0.01" value={(draft.revision===d.revision?draft.values[k]:undefined)??(k==='balance'||k==='equity'?d[k]:d.risk[k])}
+        onChange={e=>{const value=e.currentTarget.value;edit(prev=>({revision:d.revision,values:{...(prev.revision===d.revision?prev.values:{}),[k]:value}}))}}/></label>)}
+    <button className="text-teal-200 disabled:opacity-40">Save server settings</button></fieldset></form>
+    {d.latest.map(p=><p key={p.id}>{new Date(p.closeTime!).toLocaleString()} · {p.direction} {p.symbol} · {p.closeReason} · {usd(p.realizedPnL)}</p>)}
+    </details><span role="status">{error}</span></section>
+}
