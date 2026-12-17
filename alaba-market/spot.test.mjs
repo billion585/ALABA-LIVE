@@ -262,3 +262,150 @@ for(const side of ['BUY','SELL'])test(side+' momentum rejects retracement and in
  bars[7].high=Infinity;
  assert.ok(momentumGate(bars,side,now,q));
 });
+
+import {available} from './src/engine/feedRouter.ts';
+test('MT5 recovers a closed singleton once and retains the original quote across restarts',()=>{
+ const h=new SpotHistory(),symbol='MT5:XAUUSD',t=Math.floor(now/60000)*60000;
+ for(const timestamp of [t-60000,t])h.observe({...q,symbol,timestamp},timestamp);
+ const row=[t-60000,2000,2002,1999,2001,50];
+ assert.equal(h.matches(symbol,'other'),false);
+ assert.equal(h.matches(symbol,'one'),true);
+ assert.equal(h.seedMT5('1m',[row],t,'other'),0);
+ assert.equal(h.seedMT5('1m',[row,null],t,'one'),0);
+ assert.equal(h.seedMT5('1m',[[...row.slice(0,5),1]],t,'one'),0);
+ assert.equal(continuous(h,symbol,'1m',60000,t).length,0);
+ assert.equal(h.seedMT5('1m',[row],t,'one'),1);
+ const saved=h.snapshot(),reloaded=new SpotHistory();
+ reloaded.restore(JSON.parse(JSON.stringify(saved)),t);
+ assert.equal(reloaded.snapshot()[0].singletons[0][1][0][4],q.mid);
+ assert.equal(reloaded.seedMT5('1m',[[...row.slice(0,4),2002,70]],t,'one'),0);
+ assert.equal(continuous(reloaded,symbol,'1m',60000,t)[0].close,2001);
+});
+test('router excludes simulated sources and zero spreads before ranking',()=>{
+ const book={...q,price:q.mid};
+ assert.equal(available(book,now),true);
+ assert.equal(available({...book,provider:'mock terminal'},now),false);
+ assert.equal(available({...book,ask:q.bid+.01,price:q.bid,spread:0},now),false);
+});
+
+import {propose,advance,compareLab} from './src/engine/shadowLab.ts';
+import {auditConfig,explain} from './openaiAudit.ts';
+const sampleBars=Array.from({length:25},(_,i)=>({timestamp:now-(25-i)*60000,open:1999.4,high:2000.2,low:1999.2,close:2000,volume:20,isClosed:true}));
+const probe=()=>propose(sampleBars,q,now,'Rejected',.1);
+test('shadow paths use executable quotes, costs and adverse gaps without trading',()=>{
+ const p=probe();
+ assert.equal(p.unit,1);
+ const next={...q,bid:2002,ask:2002.2,mid:2002.1,timestamp:now+1000};
+ advance(p,next,now+1000);
+ assert.equal(p.result,1.4);
+ const sell={...probe(),side:-1};
+ advance(sell,next,now+1000);
+ assert.ok(Math.abs(sell.result+2.3)<1e-8);
+ const broken=probe();
+ advance(broken,{...next,provider:'other'},now+1000);
+ assert.equal(broken.path.length,1);
+ advance(broken,null,now+5001);
+ assert.equal(broken.gap,true);
+ assert.equal(compareLab([broken,p]).length,1);
+ assert.equal(propose(sampleBars,{...q,isStale:true},now,'x',0),null);
+ assert.equal(propose(sampleBars.slice(1),q,now,'x',0),null);
+});
+test('shadow shortlist requires chronological evidence, drift suspends and overlap is excluded',()=>{
+ const p=probe();
+ const history=Array.from({length:60},(_,i)=>({...p,start:now+i*86400000,end:now+i*86400000+3000,result:1}));
+ const good=compareLab([...history,...history])[0];
+ assert.equal(good.n,60);assert.equal(good.status,'Research shortlist');
+ history.slice(-20).forEach(p=>p.result=-1);
+ const drift=compareLab(history.reverse())[0];
+ assert.equal(drift.train,1);assert.equal(drift.holdout,-1);assert.equal(drift.status,'Suspended');
+});
+test('AI adapters keep keys off the local request and reject incomplete provider outputs',async()=>{
+ assert.equal(auditConfig({}).configured,false);
+ assert.equal(auditConfig({AUDIT_PROVIDER:'groq',GROQ_MODEL:'test'}).configured,false);
+ assert.equal(await explain('{}','ollama','demo','secret',async(url,o)=>{
+   assert.match(url,/127.0.0.1:11434/);assert.ok(!JSON.stringify(o).includes('secret'));
+   return Response.json({done:true,message:{content:'Local'}})
+ }),'Local');
+ assert.equal(await explain('{}','groq','demo','fixture',async(url,o)=>{
+   assert.match(url,/api.groq.com/);assert.equal(o.headers.Authorization,'Bearer fixture');
+   return Response.json({choices:[{finish_reason:'stop',message:{content:'Cloud'}}]})
+ }),'Cloud');
+ assert.equal(await explain('{}','openai','demo','fixture',async()=>Response.json({status:'incomplete'})),null);
+ assert.equal(await explain('{}','groq','demo','fixture',async()=>new Response(null,{status:429})),null);
+});
+
+import {delayed} from './src/engine/shadowLab.ts';
+test('delayed entry requires two-sided confirmation and respects the original observation window',()=>{
+ const p=probe();
+ for(const [i,delta] of [.1,.2,2].entries()){
+   const timestamp=now+1000*(i+1);
+   advance(p,{...q,bid:q.bid+delta,ask:q.ask+delta,mid:q.mid+delta,timestamp},timestamp);
+ }
+ assert.equal(delayed(p),1.4);
+ assert.equal(delayed({...p,gap:true}),null);
+ assert.equal(delayed({...p,path:p.path.slice(0,3)}),null);
+ p.path[1][2]=q.ask;
+ assert.equal(delayed(p),null);
+});
+
+import {configuredCommentary} from './openaiAudit.ts';
+test('AI audit switches providers on rate limit, preserving attribution',async()=>{
+ const hosts=[];
+ const result=await configuredCommentary({gateResults:[]},{OPENAI_API_KEY:'dummy',GROQ_API_KEY:'test'},async url=>{
+ hosts.push(new URL(url).hostname);
+ return hosts.length===1?new Response('',{status:429}):Response.json({choices:[{finish_reason:'stop',message:{content:'Audit complete'}}]});
+ });
+ assert.deepEqual(hosts,['api.openai.com','api.groq.com']);assert.equal(result.provider,'groq');
+});
+
+import {coherentBook} from './src/engine/feedRouter.ts';
+test('lagging OANDA close requires fresh, independent, agreeing books',()=>{
+ const a={symbol:'MT5:XAUUSD',timestamp:9900,bid:2399.9,ask:2400.1,price:2400};
+ const ok=(...anchors)=>coherentBook('OANDA:XAUUSD',2398,2400,2400.2,10000,anchors);
+ assert.ok(ok(a));assert.ok(!ok());assert.ok(!ok({...a,timestamp:7000}));assert.ok(!ok({...a,symbol:'OANDA:XAUUSD'}));
+ assert.ok(!ok(a,{...a,symbol:'SWISSQUOTE:XAUUSD',bid:2402,ask:2403,price:2402.5}));
+});
+
+import {ledgerAlerts} from './src/services/ledgerAlerts.ts';
+import {stopCooldown,localAudit} from './src/engine/localAudit.ts';
+test('ledger covers each engine and separates alerts, paper fills and losing exits',()=>{
+ const rows=['DECISION_ENGINE','GEMINI_NEON_V2','M1_10_STAGE','DAEMON_PIPELINE','AURA_CORE_V5'].map((engineSource,i)=>({id:'row'+i,engineSource,entryPrice:2300,stopLossPrice:2299,tp1Price:2302,generatedAt:1}));
+ const p={id:'p1',setupId:'row1',symbol:'MT5:XAUUSD',direction:'BUY',openTime:2,entryPrice:2300,currentPrice:2299,status:'CLOSED_SL',closeTime:4,realizedPnL:-1};
+ const alerts=ledgerAlerts(rows,[],[p]);assert.equal(alerts.length,7);assert.equal(alerts.at(-1).eventType,'SL_HIT');
+ assert.equal(new Set(alerts.map(a=>a.dedupeKey)).size,7);assert.ok(alerts.at(-1).body.includes('row1'));
+ assert.ok(stopCooldown([p],p.symbol,'BUY',5));assert.ok(!stopCooldown([p],p.symbol,'SELL',5));assert.ok(!stopCooldown([p],p.symbol,'BUY',900004));
+});
+test('local model rejects gaps, mismatches and future labels',()=>{
+ const rows=Array.from({length:31},(_,i)=>({start:i*20,end:i*20+10,source:'MT5',symbol:'XAU',pattern:'Baseline',side:1,cost:.1,unit:1,result:-1,path:[[i*20,2400,2400.1]]}));
+ rows.at(-1).result=100;assert.equal(localAudit(rows).meanR,-1);rows[0].gap=true;rows[1].source='other';rows[2].end=700;
+ assert.equal(localAudit(rows).samples,27);assert.equal(localAudit(rows).meanR,undefined);
+});
+
+import {gridState} from './src/engine/grid.ts';
+import {entryQuality} from './src/engine/impulse.ts';
+import {shadowService} from './shadowService.ts';
+test('grid keeps generated setups visible independently of server votes and distinguishes stale data',()=>{
+ const grid={symbol:q.symbol,local:[],offline:false,evaluated:false,previews:{}};
+ for(const id of ['DECISION_ENGINE','GEMINI_NEON_V2','M1_10_STAGE','DAEMON_PIPELINE','AURA_CORE_V5']){
+   const setup={...signal,engineSource:id};
+   assert.equal(gridState(id,grid).status,'Checks pending');
+   assert.equal(gridState(id,{...grid,previews:{[id]:'SELL'}}).status,'Setup SELL');
+   assert.equal(gridState(id,{...grid,local:[setup],votes:{[id]:'SELL'}}).status,'Tracking BUY');
+   assert.equal(gridState(id,{...grid,signals:[setup],votes:{}}).status,'Tracking BUY');
+   assert.equal(gridState(id,{...grid,offline:true,votes:{[id]:'BUY'}}).status,'Offline');
+   assert.equal(gridState(id,{...grid,positions:[{...setup,confirmedBy:[id]}]}).status,'Paper BUY');
+ }
+});
+test('paper entry screen rejects excessive cost and failed breakouts without widening stops',()=>{
+ const b=Array.from({length:25},(_,i)=>({isClosed:true,timestamp:now-(25-i)*60000,low:1999.1+(i-24)*.5,high:2000.2+(i-24)*.5,open:1999.2+(i-24)*.5,close:q.mid+(i-24)*.5,volume:14}));
+ assert.equal(entryQuality(b,'BUY',now,q,1998.2,.22),null);
+ assert.match(entryQuality(b,'BUY',now,q,1999.2,.22),/costs/);
+ b[23].high=2000.4;assert.match(entryQuality(b,'BUY',now,q,1998.2,.22),/range/);
+});
+test('shadow tracking keeps the original feed when the best quote switches',()=>{
+ const lab=shadowService('');
+ const p={symbol:q.symbol,source:q.provider,side:1,pattern:'Baseline',unit:3,cost:.1,start:now-3000,path:[[now-3000,2000,2000.2]]};
+ lab.export().push(p);
+ lab.observe({...q,provider:'different'},[],'',.1,now,[q]);assert.equal(p.path.length,2);
+ lab.observe(null,[],'',.1,now+6000,[]);assert.equal(p.gap,true);
+});

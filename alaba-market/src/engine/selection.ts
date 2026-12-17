@@ -1,4 +1,4 @@
-import {momentumGate} from './impulse';
+import {momentumGate,entryQuality} from './impulse';
 import type {MarketQuote, TradingViewQuote, Candle, EconomicCalendarState, SetupOutcomeRecord as Signal, AccountRiskConfig} from '../types/trading';
 import {usable} from './evidence';
 import {spot} from './archive';
@@ -56,9 +56,19 @@ export function select(rows:Signal[],regime:string,q:MarketQuote,bars:Candle[],p
   const current=rows.filter(r=>r.status==='TRACKING_LIVE'&&r.provider===q.provider&&r.feedSymbol===q.symbol&&
     r.regimeAtSignal===regime&&r.generatedAt<=q.timestamp&&q.timestamp-r.generatedAt<=5000);
   if(new Set(current.map(r=>r.direction)).size>1)return stop('Conflicting engine directions');
-  const ranked=current.filter(r=>r.direction===(sign===1?'BUY':'SELL')&&r.observedFill&&r.confidenceScore>=85)
-    .map(signal=>({signal,model:fit(rows,signal)})).filter(x=>x.model.allowed).sort((a,b)=>b.model.score-a.model.score);
+  const evaluated=current.filter(r=>r.direction===(sign===1?'BUY':'SELL')&&r.observedFill&&r.confidenceScore>=85)
+    .map(signal=>({signal,model:fit(rows,signal)}));
+  if(!evaluated.length)return stop('Waiting for a fresh aligned signal with an observed fill and score >=85');
+  const ranked=evaluated.filter(x=>x.model.allowed).sort((a,b)=>b.model.score-a.model.score);
+  if(!ranked.length){
+    const count=Math.max(...evaluated.map(x=>x.model.count));
+    return stop(count<30?'Learning from matching outcomes ('+count+'/30 minimum)':
+      'Evidence check failed across training, holdout, session or recent outcomes');
+  }
+  let qualityReason:string|null=null;
   for(const {signal,model} of ranked){
+    qualityReason=entryQuality(bars,signal.direction,now,q,signal.stopLossPrice,spec.defaultSlippage+spec.commissionPerLot/spec.contractSize);
+    if(qualityReason)continue;
     const entry=sign===1?q.ask:q.bid;
     const d=sign*(entry-signal.stopLossPrice);
     if(!(d>0&&Math.abs(entry-signal.entryPrice)<=risk.maxAllowedSpreadUSD))continue;
@@ -68,5 +78,5 @@ export function select(rows:Signal[],regime:string,q:MarketQuote,bars:Candle[],p
     if(levels.netRR>=risk.minNetRewardRisk&&levels.positionSizeLots>0&&levels.requiredMarginDollars<=Math.min(risk.balance,risk.equity??risk.balance))
       return {reason:signal.engineSource+' / '+model.count+' samples / holdout '+model.holdout.toFixed(2)+'R',pick:{signal,levels}};
   }
-  return stop('No qualified signal with positive training and holdout evidence');
+  return stop(qualityReason||'Entry drift, target order, net reward, lot size or margin outside limits');
 }

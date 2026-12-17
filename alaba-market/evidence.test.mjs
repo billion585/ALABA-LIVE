@@ -5,6 +5,8 @@ import { computeCascadingBreakevenStop as protect } from './src/engine/apexRegim
 import { registerGeneratedSetup as register, updateSetupOutcomesWithLiveTick as tick, computeSetupOutcomeStats as stats } from './src/engine/setupOutcomeTracker.ts';
 import { calculatePreciseSetupLevels as size, DEFAULT_RISK_CONFIG } from './src/engine/riskEngine.ts';
 const time=Date.now()-1000;
+// Fixture quote ages must not depend on machine load between test cases.
+test.beforeEach(t=>{t.mock.method(Date,'now',()=>time+1000)});
 const q=(bid,i=0)=>({bid,ask:bid+.2,mid:bid+.1,spread:.2,symbol:'XAUUSD',provider:'fixture',timestamp:time+i,ageMs:0,isStale:false,dataState:'LIVE_VERIFIED',validationStatus:'LIVE_VERIFIED',sourceType:'LIVE_STREAM'});
 const input={quote:q(1999.8),symbol:'XAUUSD',direction:'BUY',entryPrice:2000,stopLossPrice:1998,tp1Price:2002,tp2Price:2004,tp3Price:2006,spreadAtSignal:.2,plannedNetRR:2,confidenceScore:80,engineSource:'DECISION_ENGINE',regimeAtSignal:'trend',riskUsd:30};
 const rows=()=>register([],input).records;

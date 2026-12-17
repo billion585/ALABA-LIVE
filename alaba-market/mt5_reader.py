@@ -19,6 +19,7 @@ try:
     if not info or info.currency_base!='XAU' or info.currency_profit!='USD' or not info.visible:
         emit(error='Choose a visible XAU/USD symbol in MT5')
         sys.exit(1)
+    book=bool(info.ticks_bookdepth and mt.market_book_add(symbol))
     refresh_at=0
     while True:
         terminal=mt.terminal_info()
@@ -26,9 +27,14 @@ try:
         if not terminal or not terminal.connected or not tick:
             refresh_at=0
             emit(error='Terminal disconnected')
-            time.sleep(3)
-            continue
-        emit(symbol=symbol,bid=tick.bid,ask=tick.ask,ts=tick.time_msc,digits=info.digits)
+            sys.exit(1)
+        account=mt.account_info()
+        if account is None:
+            emit(error='MT5 account unavailable')
+            sys.exit(1)
+        levels=mt.market_book_get(symbol) if book else ()
+        depth=[[v.type,v.price,v.volume_dbl] for v in (levels or ()) if v.type in (mt.BOOK_TYPE_BUY,mt.BOOK_TYPE_SELL)]
+        emit(depth=depth[:100],demo=account.trade_mode==mt.ACCOUNT_TRADE_MODE_DEMO,symbol=symbol,bid=tick.bid,ask=tick.ask,ts=tick.time_msc,digits=info.digits)
         if time.monotonic()>=refresh_at and -2000<=time.time()*1000-tick.time_msc<=5000:
             complete=True
             for tf,period in [('1m',mt.TIMEFRAME_M1),('5m',mt.TIMEFRAME_M5),('15m',mt.TIMEFRAME_M15),('1h',mt.TIMEFRAME_H1)]:
@@ -40,4 +46,5 @@ try:
             refresh_at=time.monotonic()+(300 if complete else 30)
         time.sleep(.5)
 finally:
+    if locals().get('book'): mt.market_book_release(symbol)
     mt.shutdown()

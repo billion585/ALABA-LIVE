@@ -40,3 +40,14 @@ export function impulse(bars:Candle[],side:'BUY'|'SELL',now:number){
   const pivot=Math.max(...rows.slice(21,24).map(edge));
   return close<=pivot?'Inside the prior three-minute range':null;
 }
+
+// Conservative paper policy. The spread is already embedded in executable
+// prices and is used here only for screening, never charged twice to P&L.
+export function entryQuality(bars:Candle[],side:"BUY"|"SELL",now:number,q:MarketQuote,stop:number,cost:number){
+  const blocked=momentumGate(bars,side,now,q)||impulse(bars,side,now);
+  if(blocked)return blocked;
+  const risk=side==="BUY"?q.ask-stop:stop-q.bid;
+  if(!Number.isFinite(risk)||!(risk>0)||!Number.isFinite(cost)||cost<0||q.ask-q.bid+cost>risk*.25+1e-8)
+    return "Spread and modeled costs exceed 25% of initial risk";
+  return null;
+}

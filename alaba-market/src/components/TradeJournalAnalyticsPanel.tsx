@@ -1,3 +1,4 @@
+import {usable} from '../engine/evidence';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -48,6 +49,7 @@ interface TradeJournalAnalyticsPanelProps {
   onToggleAutoNewsBlackout: () => void;
   onRefreshNewsCalendar: () => void;
   spreadProfile: SpreadVolatilityProfile;
+  spotBook:import("../types/trading").MarketQuote;
   orderBookDepth: OrderBookDepthSnapshot | null;
   wsTelemetry: WsTelemetryState;
   alertPrefs: AlertPreferences;
@@ -74,7 +76,7 @@ export const TradeJournalAnalyticsPanel: React.FC<TradeJournalAnalyticsPanelProp
   onToggleAutoNewsBlackout,
   onRefreshNewsCalendar,
   spreadProfile,
-  orderBookDepth,
+  spotBook,orderBookDepth,
   wsTelemetry,
   alertPrefs,
   onUpdateAlertPrefs,
@@ -498,8 +500,7 @@ export const TradeJournalAnalyticsPanel: React.FC<TradeJournalAnalyticsPanelProp
           <div className="flex items-center justify-between pb-3 border-b border-slate-800">
             <div>
               <h3 className="text-sm font-bold text-slate-100">Spot order book</h3>
-              <p>Depth requires a supported spot feed. Missing depth cannot confirm liquidity.
-              </p>
+              <p className="text-xs text-slate-400">{usable(spotBook)?spotBook.provider+" / "+spotBook.symbol:"Waiting for a verified quote"}</p>
             </div>
             <div className="text-right font-mono text-[11px] tabular-nums text-slate-400">
               <div>{wsTelemetry.messagesPerSec} msg/s · {wsTelemetry.lastTickLatencyMs}ms gap</div>
@@ -507,6 +508,7 @@ export const TradeJournalAnalyticsPanel: React.FC<TradeJournalAnalyticsPanelProp
             </div>
           </div>
 
+          {usable(spotBook)&&<div className="grid grid-cols-3 gap-2 rounded-lg p-3 bg-slate-950 font-mono text-xs"><span className="text-teal-300">BID {spotBook.bid.toFixed(2)}</span><span>Spread {spotBook.spread.toFixed(2)}</span><span className="text-rose-300">ASK {spotBook.ask.toFixed(2)}</span></div>}
           {orderBookDepth && orderBookDepth.isLive && Date.now() - orderBookDepth.updatedAt <= 8000 ? (
             <div className="space-y-3">
               <div className="flex items-center justify-between text-xs font-mono tabular-nums">
@@ -551,12 +553,12 @@ export const TradeJournalAnalyticsPanel: React.FC<TradeJournalAnalyticsPanelProp
             <div className="p-4 text-xs text-slate-400 bg-slate-950/60 border border-slate-800 rounded">
               {orderBookDepth && orderBookDepth.isLive
                 ? 'L2 Order-Book snapshot stale (> 8s) — awaiting live refresh...'
-                : 'Spot depth unavailable'}
+                : 'Top of book only. No volume or liquidity signal.'}
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-slate-400 pt-1">
-            <span>Spot quote: {spreadProfile.liveSpread>0?'Fresh':'Unavailable'}</span>
+            <span>Spot quote: {usable(spotBook)?'Fresh':'Unavailable'}</span>
             <span>M1: observed quotes</span>
             <span>L2 Depth: {wsTelemetry.depthConnected ? 'Connected' : 'Unavailable'}</span>
           </div>

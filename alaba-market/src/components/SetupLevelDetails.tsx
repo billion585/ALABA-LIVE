@@ -318,7 +318,6 @@ export const SetupLevelDetails: React.FC<SetupLevelDetailsProps> = ({
           const sweepRef = isBuy
             ? confirmedSetup.stopLossPrice + 0.20
             : confirmedSetup.stopLossPrice - 0.20;
-          const reversalProb = confirmedSetup.scalpForecast?.reversalProbabilityPercent ?? null;
 
           return (
             <div className="bg-slate-950/70 border border-amber-900/40 rounded-lg p-3.5 space-y-3">
@@ -364,7 +363,7 @@ export const SetupLevelDetails: React.FC<SetupLevelDetailsProps> = ({
                     ${confirmedSetup.tp1Price.toFixed(2)}
                   </div>
                   <div className="text-[10px] text-emerald-400/90 mt-1 font-semibold">
-                    Bank 50% &amp; Move SL to BE at 1:1R before pullback!
+                    Planned 50% scale-out / verify stop adjustment in paper activity.
                   </div>
                 </div>
 
@@ -375,7 +374,7 @@ export const SetupLevelDetails: React.FC<SetupLevelDetailsProps> = ({
                     ${confirmedSetup.tp2Price.toFixed(2)}
                   </div>
                   <div className="text-[10px] text-slate-300 mt-1">
-                    Bank 30% ahead of ${reversalBarrier.toFixed(2)} {isBuy ? 'supply ceiling' : 'demand floor'}.
+                    Planned 30% scale-out near ${reversalBarrier.toFixed(2)} {isBuy ? 'supply ceiling' : 'demand floor'}.
                   </div>
                 </div>
 
@@ -389,7 +388,7 @@ export const SetupLevelDetails: React.FC<SetupLevelDetailsProps> = ({
                     ${reversalBarrier.toFixed(2)}
                   </div>
                   <div className="text-[10px] text-orange-200 mt-1 font-medium">
-                    {reversalProb !== null ? `${reversalProb}%` : 'High'} {isBuy ? 'Rejection' : 'Bounce'} Risk! Close runner.
+                    Possible {isBuy ? 'rejection' : 'bounce'} / probability uncalibrated
                   </div>
                 </div>
               </div>

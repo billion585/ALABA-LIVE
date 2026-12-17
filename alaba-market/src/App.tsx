@@ -1,3 +1,6 @@
+import {ledgerAlerts} from './services/ledgerAlerts';
+import {getAudioContext} from './services/alertService';
+import {Command,Frame} from './components/GoldX';
 import {GodsEye} from './components/GodsEye';
 import {protectSession} from './recovery';
 import {PaperDesk,usePaper} from './components/PaperDesk';
@@ -13,7 +16,7 @@ import { loadCapital, Capital } from './components/Capital';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * ZACKS XAUUSD ZERO-COMPROMISE SETUP VALIDATION ENGINE
+ * GOLDX XAUUSD ZERO-COMPROMISE SETUP VALIDATION ENGINE
  * Institutional quantitative workstation: Real-time validation layer, dual charts, paper bot & QA runner.
  */
 
@@ -193,7 +196,7 @@ export default function App() {
   const [executionSubTab, setExecutionSubTab] = useState<'bot' | 'daemons' | 'chart'>('bot');
   const [analyticsSubTab, setAnalyticsSubTab] = useState<'journal' | 'lab' | 'qa'>('journal');
   const [chartSubTab, setChartSubTab] = useState<'tactical' | 'tradingview'>('tradingview');
-  const [tvSymbol, setTvSymbol] = useState<string>('OANDA:XAUUSD');
+  const [tvSymbol, setTvSymbol] = useState<string>('SWISSQUOTE:XAUUSD');
 
   const handleNavigateWorkspace = useCallback((tab: WorkspaceTab, subTab?: string) => {
     setActiveTab(tab);
@@ -285,7 +288,7 @@ export default function App() {
   const [lastBrokerResult, setLastBrokerResult] = useState<BrokerExecutionResult | null>(null);
   const [isDispatchingBroker, setIsDispatchingBroker] = useState<boolean>(false);
 
-  // ZACKSBOT MT5 Bridge Pro 2.0 (Read-Only Live XAUUSD Stream)
+  // GOLDX MT5 Bridge Pro 2.0 (Read-Only Live XAUUSD Stream)
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<Mt5BridgeStatus | null>(null);
   const [isMt5ModalOpen, setIsMt5ModalOpen] = useState<boolean>(false);
   const mt5BridgeStatusRef = React.useRef<Mt5BridgeStatus | null>(mt5BridgeStatus);
@@ -330,7 +333,7 @@ export default function App() {
     isAutoSyncEnabled: true,
     syncStatus: 'SYNCING',
     lastSyncTime: Date.now(),
-    activeSymbol: 'OANDA:XAUUSD',
+    activeSymbol: 'SWISSQUOTE:XAUUSD',
     liveQuote: null,
     allQuotes: {},
   });
@@ -587,7 +590,7 @@ export default function App() {
     if(!automatic)setAutoSource(false);
     if(newSymbol===tvSymbolRef.current)return;
     if(globalOpenPositionsCount>0){setSourceNote('Source locked while positions are open');return}
-    setSourceNote(automatic?tvSymbolRef.current+' unavailable. Switched to '+newSymbol:'Pinned to '+newSymbol);
+    setSourceNote(automatic?'Auto source / '+newSymbol:'Pinned to '+newSymbol);
     tvSymbolRef.current=newSymbol;
     setMarketState(initializeMarketState('LIVE_GOLD_STREAM'));
     setConfirmedSetup(null);setActiveAuraTrade(null);setAiReport(null);
@@ -1295,38 +1298,6 @@ export default function App() {
     }
   }, [newsCalendar.isBlackoutActive, newsCalendar.activeBlackoutEvent]);
 
-  // Audio/Push Alert when Grade-A M1 Setup shifts to TRIGGERED_LIVE
-  useEffect(() => {
-    const activeM1 = m1DualAnalysis?.activeSetup;
-    if (activeM1 && activeM1.readiness === 'TRIGGERED_LIVE') {
-      triggerTradingAlert({
-        dedupeKey: `M1_TRIG_${activeM1.setupKey}`,
-        eventType: 'TRIGGERED_LIVE',
-        title: `Grade-A M1 ${activeM1.direction} Triggered @ $${activeM1.entryPrice.toFixed(2)}`,
-        body: `${activeM1.zoneName} · SL $${activeM1.stopLossPrice.toFixed(2)} · TP1 $${activeM1.tp1Price.toFixed(2)} (${activeM1.netRR.toFixed(2)}R · ${activeM1.confluenceScore}/100)`,
-        prefs: alertPrefsRef.current,
-        cooldownMs: 90_000,
-      });
-    }
-  }, [m1DualAnalysis?.activeSetup]);
-
-  // Audio/Push Alert when Early Breakeven locks on an Open Position
-  useEffect(() => {
-    for (const pos of botState.positions) {
-      if (pos.earlyBreakevenLocked && !prevBeLockedIdsRef.current.has(pos.id)) {
-        prevBeLockedIdsRef.current.add(pos.id);
-        triggerTradingAlert({
-          dedupeKey: `BE_${pos.id}`,
-          eventType: 'BE_LOCKED',
-          title: `Breakeven Locked (${pos.direction} XAUUSD)`,
-          body: `SL moved to $${pos.stopLoss.toFixed(2)} to protect capital above entry $${pos.entryPrice.toFixed(2)}.`,
-          prefs: alertPrefsRef.current,
-          cooldownMs: 120_000,
-        });
-      }
-    }
-  }, [botState.positions]);
-
   // Handlers for Firebase Journal, News Calendar, Alerts & Live Broker Bridge
   const handleSignIn = useCallback(async () => {
     try {
@@ -1387,6 +1358,26 @@ export default function App() {
     };
   }, []);
 
+  // Alerts follow accepted ledger transitions across all quote transports.
+  useEffect(()=>{const unlock=()=>{if(alertPrefsRef.current.audioEnabled)getAudioContext()};window.addEventListener('pointerdown',unlock);return()=>window.removeEventListener('pointerdown',unlock)},[]);
+  const openedAt=React.useRef(Date.now());
+  const notified=React.useRef(new Set<string>());
+  useEffect(()=>{
+    if(archiveState==='Loading')return;
+    const live=paper.offline?null:account;
+    const events=ledgerAlerts(outcomeRecords,live?.signals??[],[...(live?.positions??[]),...(live?.closedTrades??[])]);
+    const seen=notified.current;
+    if(!seen.size)try{for(const key of JSON.parse(localStorage.getItem('goldx.seen.v1')||'[]'))seen.add(key)}catch{}
+    const existing=new Set(seen);let dirty=false;
+    for(const event of events){
+      if(seen.has(event.dedupeKey))continue;
+      const known=existing.has(event.dedupeKey.slice(0,event.dedupeKey.lastIndexOf('/')+1)+(event.dedupeKey.startsWith('Paper/')?'entry':'Setup'));
+      seen.add(event.dedupeKey);dirty=true;
+      if(event.at<openedAt.current-5000&&!known)continue;
+      triggerTradingAlert({...event,prefs:alertPrefsRef.current,forcePushToast:true});
+    }
+    if(dirty)try{localStorage.setItem('goldx.seen.v1',JSON.stringify([...seen].slice(-5000)))}catch{}
+  },[account,paper.offline,outcomeRecords,archiveState]);
   // Persist Generated Setup Outcome Ledger
   useEffect(() => {
     let active=true;
@@ -1622,10 +1613,11 @@ export default function App() {
   }, []);
 
   const handleActivatePushAlerts = useCallback(async () => {
+    getAudioContext();
     const perm = await requestDesktopNotificationPermission();
     const nextPrefs: AlertPreferences = {
       ...alertPrefsRef.current,
-      desktopPushEnabled: true,
+      desktopPushEnabled: true,audioEnabled:true,
     };
     setAlertPrefs(nextPrefs);
     triggerTradingAlert({
@@ -1635,7 +1627,7 @@ export default function App() {
       body:
         perm === 'granted'
           ? 'OS Desktop + In-App live push alerts armed for Grade-A triggers, BE locks, TP hits, SL hits & USD News.'
-          : 'Live In-App push alerts armed for Grade-A triggers, BE locks, TP hits, SL hits & USD News (browser iframe blocks OS popup).',
+          : 'In-app alerts active. Allow notifications in browser site settings for desktop delivery.',
       prefs: nextPrefs,
       cooldownMs: 0,
     });
@@ -1688,16 +1680,7 @@ export default function App() {
         setActiveAuraTrade(null);
         setGuardianAdvice(null);
 
-        if (isProfitClose) {
-          triggerTradingAlert({
-            dedupeKey: `TP_${latestClosed.id}`,
-            eventType: 'TP_HIT',
-            title: `Profit Secured (+$${latestClosed.realizedPnL.toFixed(2)})`,
-            body: `${latestClosed.direction} closed @ $${latestClosed.currentPrice.toFixed(2)} (${latestClosed.closeReason || 'TP_HIT'}).`,
-            prefs: alertPrefsRef.current,
-            cooldownMs: 30_000,
-          });
-        }
+
 
         // Persist closed trade and updated daily session quota to Firestore when signed in
         const activeUser = firebaseUserRef.current;
@@ -1847,18 +1830,7 @@ export default function App() {
             100,
             curMarket.m1Candles
           );
-          if (events.length > 0) {
-            for (const ev of events) {
-              triggerTradingAlert({
-                dedupeKey: ev.dedupeKey,
-                eventType: ev.eventType,
-                title: ev.title,
-                body: ev.body,
-                prefs: alertPrefsRef.current,
-                cooldownMs: 30_000,
-              });
-            }
-          }
+
           return changed ? nextRecords : prevRecords;
         });
       },
@@ -2010,18 +1982,7 @@ export default function App() {
               100,
               curMarket.m1Candles
             );
-            if (events.length > 0) {
-              for (const ev of events) {
-                triggerTradingAlert({
-                  dedupeKey: ev.dedupeKey,
-                  eventType: ev.eventType,
-                  title: ev.title,
-                  body: ev.body,
-                  prefs: alertPrefsRef.current,
-                  cooldownMs: 30_000,
-                });
-              }
-            }
+
             return changed ? nextRecords : prevRecords;
           });
         }
@@ -2151,18 +2112,7 @@ export default function App() {
                   100,
                   curMarket.m1Candles
                 );
-                if (events.length > 0) {
-                  for (const ev of events) {
-                    triggerTradingAlert({
-                      dedupeKey: ev.dedupeKey,
-                      eventType: ev.eventType,
-                      title: ev.title,
-                      body: ev.body,
-                      prefs: alertPrefsRef.current,
-                      cooldownMs: 30_000,
-                    });
-                  }
-                }
+
                 return changed ? nextRecords : prevRecords;
               });
             }
@@ -2455,21 +2405,6 @@ export default function App() {
     riskConfig,
   ]);
 
-  // Alert when Gemini-Neon v2.0 passes ALL 3 independent confirmation layers
-  useEffect(() => {
-    if (neonEngineState.verifiedProposal && neonEngineState.currentVerdict === 'READY_FOR_EXECUTION') {
-      const p = neonEngineState.verifiedProposal;
-      triggerTradingAlert({
-        dedupeKey: `NEON_READY_${p.direction}_${Math.round(p.entryPrice)}`,
-        eventType: 'TRIGGERED_LIVE',
-        title: `Gemini-Neon v2.0 READY: ${p.direction} XAUUSD @ $${p.entryPrice.toFixed(2)}`,
-        body: `All 3 confirmation layers passed · Ensemble ${(p.ensembleProbability * 100).toFixed(2)}% · SL $${p.stopLossPrice.toFixed(2)}`,
-        prefs: alertPrefsRef.current,
-        cooldownMs: 90_000,
-      });
-    }
-  }, [neonEngineState.verifiedProposal, neonEngineState.currentVerdict]);
-
   // Reconcile closed Gemini-Neon v2.0 trades into Bot accounting, Cloud Trade Journal & TP profit alert
   const handleToggleNeonRunning = useCallback(() => {
     setNeonEngineState((prev) => ({ ...prev, isRunning: !prev.isRunning }));
@@ -2565,12 +2500,10 @@ export default function App() {
       <header className="flex items-center justify-between gap-8 px-6 py-3.5 border-b border-slate-800 bg-slate-950/95 sticky top-0 z-40 backdrop-blur">
         {/* Zone 1: Single text element wordmark with live market price ticker */}
         <div className="flex items-center gap-3 shrink-0">
-          <div className="w-8 h-8 rounded bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center font-bold text-slate-950 text-base shadow-sm">
-            Z
-          </div>
+          <div className={"gx-radar "+(account?.positions.length||confirmedSetup?"gx-armed":"")}>X</div>
           <div className="flex items-baseline gap-2">
             <span className="text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
-              Zacks / Gold
+              GOLDX
             </span>
             <span className={`hidden sm:inline-block text-xs font-mono font-bold ${isQuoteVerifiedFresh ? 'text-amber-400' : 'text-rose-400'}`}>
               {isQuoteVerifiedFresh
@@ -2678,6 +2611,17 @@ export default function App() {
       {/* ============================================================== */}
       {/* TRADINGVIEW REAL-TIME AUTO-SYNC BAR (LIVE PULSE + L2 + NEWS + ALERTS) */}
       {/* ============================================================== */}
+      <Command local={outcomeRecords} symbol={tvSymbol}
+        previews={marketState.isLiveHydrated&&isQuoteVerifiedFresh&&marketState.feedMode==="LIVE_GOLD_STREAM"?{
+          DECISION_ENGINE:confirmedSetup&&!["STOPPED_OUT","TP3_COMPLETED","STRUCTURALLY_INVALIDATED"].includes(confirmedSetup.lifecycle)?confirmedSetup.direction:undefined,
+          M1_10_STAGE:m1DualAnalysis?.activeSetup?.readiness==="TRIGGERED_LIVE"?m1DualAnalysis.activeSetup.direction:undefined,
+          AURA_CORE_V5:auraData?.system_telemetry.status==="APPROVED_HIGH_PRECISION"?auraData.trade_card?.action:undefined,
+          GEMINI_NEON_V2:neonEngineState.currentVerdict==="READY_FOR_EXECUTION"?neonEngineState.verifiedProposal?.direction:undefined,
+          DAEMON_PIPELINE:daemonPipeline.generatedTrade&&daemonPipeline.analyzerReport?.zoneDetected?(daemonPipeline.generatedTrade.direction==="long"?"BUY":"SELL"):undefined
+        }:{}} armed={alertPrefs.desktopPushEnabled && getDesktopNotificationPermission()==='granted'}
+        enable={()=>alertPrefs.desktopPushEnabled && getDesktopNotificationPermission()==='granted'
+          ?setAlertPrefs(p=>({...p,desktopPushEnabled:false,audioEnabled:false})):void handleActivatePushAlerts()}
+        outcomes={()=>setIsOutcomeModalOpen(true)} data={account} offline={paper.offline} go={setActiveTab}/>
       <MarketDeck quote={marketState.quote} bars={marketState.m1Candles} symbol={tvSymbol}
         books={syncState.allQuotes} automatic={autoSource} onAuto={()=>{setSourceNote(autoSource?'Pinned to '+tvSymbol:'Looking for a current spot book');setAutoSource(!autoSource)}}
         onSource={handleSymbolChange} note={isQuoteVerifiedFresh && sourceNote.startsWith('Looking')?'Monitoring spot feeds':sourceNote}
@@ -2949,8 +2893,8 @@ export default function App() {
               </div>
               <div className="h-[600px] w-full rounded-lg overflow-hidden border border-slate-800/80">
                 {tvSymbol.startsWith('SWISSQUOTE:')||tvSymbol.startsWith('MT5:')?
-                  <TacticalQuantChart candles={activeCandles} quote={marketState.quote} confirmedSetup={confirmedSetup} symbol={tvSymbol} timeframe={selectedTimeframe}/>:
-                  <TradingViewWidget symbol={tvSymbol} interval={selectedTimeframe==='1m'?'1':selectedTimeframe==='5m'?'5':selectedTimeframe==='15m'?'15':'60'} theme="dark" height="100%" onSymbolChange={handleSymbolChange}/>}
+                  <Frame><TacticalQuantChart candles={activeCandles} quote={marketState.quote} confirmedSetup={confirmedSetup} symbol={tvSymbol} timeframe={selectedTimeframe}/></Frame>:
+                  <Frame><TradingViewWidget symbol={tvSymbol} interval={selectedTimeframe==='1m'?'1':selectedTimeframe==='5m'?'5':selectedTimeframe==='15m'?'15':'60'} theme="dark" height="100%" onSymbolChange={handleSymbolChange}/></Frame>}
 
               </div>
             </div>
@@ -3123,7 +3067,7 @@ export default function App() {
                       </span>
                     </div>
                     <div className="flex-1 min-h-[420px]">
-                      <TacticalQuantChart
+                      <Frame><TacticalQuantChart
                         candles={activeCandles}
                         quote={marketState.quote}
                         confirmedSetup={confirmedSetup}
@@ -3134,7 +3078,7 @@ export default function App() {
                         isProvisional={candidate.isProvisional}
                         symbol={tvSymbol}
                         timeframe={selectedTimeframe}
-                      />
+                      /></Frame>
                     </div>
                   </div>
 
@@ -3361,7 +3305,7 @@ export default function App() {
                       <option value="FOREXCOM:XAUUSD">FOREXCOM:XAUUSD (Spot)</option>
 
                       <option value="TVC:GOLD">TVC:GOLD (Index)</option>
-                      <option value="SWISSQUOTE:XAUUSD">Swissquote</option><option value="MT5:XAUUSD">MT5:XAUUSD (ZacksBot MT5 Bridge Pro)</option>
+                      <option value="SWISSQUOTE:XAUUSD">Swissquote</option><option value="MT5:XAUUSD">MT5:XAUUSD (GOLDX MT5 Bridge Pro)</option>
                     </select>
                   </div>
                 </div>
@@ -3369,7 +3313,7 @@ export default function App() {
                 {/* Render Selected Chart */}
                 <div className="h-[620px] w-full">
                   {chartSubTab === 'tactical' || tvSymbol.startsWith('SWISSQUOTE:') || tvSymbol.startsWith('MT5:') ? (
-                    <TacticalQuantChart
+                    <Frame><TacticalQuantChart
                       candles={activeCandles}
                       quote={marketState.quote}
                       confirmedSetup={confirmedSetup}
@@ -3380,15 +3324,15 @@ export default function App() {
                       isProvisional={candidate.isProvisional}
                       symbol={tvSymbol}
                       timeframe={selectedTimeframe}
-                    />
+                    /></Frame>
                   ) : (
-                    <TradingViewWidget
+                    <Frame><TradingViewWidget
                       symbol={tvSymbol}
                       interval={selectedTimeframe === '1m' ? '1' : selectedTimeframe === '5m' ? '5' : selectedTimeframe === '15m' ? '15' : '60'}
                       theme="dark"
                       height="100%"
                       onSymbolChange={handleSymbolChange}
-                    />
+                    /></Frame>
                   )}
                 </div>
               </div>
@@ -3437,7 +3381,7 @@ export default function App() {
             </div>
 
             {analyticsSubTab === 'journal' && (
-              <TradeJournalAnalyticsPanel
+              <TradeJournalAnalyticsPanel spotBook={marketState.quote}
                 user={firebaseUser}
                 authReady={authReady&&allowedDomain!==false}
                 onSignIn={() => void handleSignIn()}
@@ -3445,7 +3389,7 @@ export default function App() {
                 journalEntries={effectiveJournalEntries}
                 analytics={journalAnalytics}
                 cloudQuota={cloudQuota}
-                journalError={allowedDomain===false?'Cloud sign-in paused. Add '+location.hostname+' to Firebase Authorized domains using the watchdog panel above. Local journal available.':journalError}
+                journalError={allowedDomain===false?'Local journal active. Firebase requires project approval for '+location.hostname+'.':journalError}
                 onDeleteEntry={(id) => void handleDeleteJournalEntry(id)}
                 newsCalendar={newsCalendar}
                 onToggleAutoNewsBlackout={handleToggleAutoNewsBlackout}
@@ -3492,7 +3436,7 @@ export default function App() {
       />
 
       {/* ============================================================== */}
-      {/* ZACKSBOT MT5 BRIDGE PRO 2.0 CONNECTION MODAL */}
+      {/* GOLDX MT5 BRIDGE PRO 2.0 CONNECTION MODAL */}
       {/* ============================================================== */}
       {isMt5ModalOpen && (
         <Mt5BridgeModal
@@ -3518,9 +3462,9 @@ export default function App() {
       {/* ============================================================== */}
       <footer className="border-t border-slate-900 bg-slate-950 px-6 py-4 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div>
-          <span>Zacks Quantitative Research &copy; {new Date().getFullYear()}</span>
+          <span>GOLDX Quantitative Research &copy; {new Date().getFullYear()}</span>
           <span className="mx-2">·</span>
-          <span>Zero-Compromise XAUUSD Validation Engine</span>
+          <span>XAUUSD paper terminal</span>
         </div>
         <div className="text-slate-500 text-[11px] text-center sm:text-right font-mono">
           Live Feed: {marketState.quote.provider} · Quote:{' '}

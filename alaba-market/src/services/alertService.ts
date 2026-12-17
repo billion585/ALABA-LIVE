@@ -55,7 +55,15 @@ export function subscribeToPushNotifications(listener: PushToastListener): () =>
   };
 }
 
+const historyKey='goldx.alerts.v1';
+let memory:InAppPushNotification[]=[];
+export function readAlertHistory():InAppPushNotification[]{
+ try{const rows=JSON.parse(localStorage.getItem(historyKey)||'null');if(Array.isArray(rows))return rows.filter(t=>t&&typeof t.id==='string'&&typeof t.title==='string'&&typeof t.body==='string')}catch{}
+ return memory;
+}
 function broadcastPushToast(toast: InAppPushNotification) {
+ memory=[toast,...readAlertHistory()].slice(0,500);
+ try{localStorage.setItem(historyKey,JSON.stringify(memory))}catch{}
   for (const listener of pushToastListeners) {
     try {
       listener(toast);
@@ -63,7 +71,7 @@ function broadcastPushToast(toast: InAppPushNotification) {
   }
 }
 
-function getAudioContext(): AudioContext | null {
+export function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctx =
     window.AudioContext ||
@@ -189,7 +197,7 @@ export function triggerTradingAlert(params: {
     (eventType === 'TP_HIT' && prefs.onTpHit) ||
     (eventType === 'NEWS_BLACKOUT' && prefs.onNewsBlackout);
 
-  if (!isEventEnabled) return false;
+  if (!isEventEnabled && !forcePushToast) return false;
 
   const now = Date.now();
   const prevTs = firedEventKeys.get(dedupeKey);
@@ -204,13 +212,13 @@ export function triggerTradingAlert(params: {
     }
   }
 
-  if (prefs.audioEnabled) {
+  if (isEventEnabled && prefs.audioEnabled) {
     playAlertSound(eventType, prefs.volume);
   }
 
   let osDelivered = false;
   if (
-    prefs.desktopPushEnabled &&
+    isEventEnabled && prefs.desktopPushEnabled &&
     typeof window !== 'undefined' &&
     'Notification' in window &&
     Notification.permission === 'granted'
@@ -224,6 +232,9 @@ export function triggerTradingAlert(params: {
       osDelivered = true;
     } catch {
       osDelivered = false;
+      if('serviceWorker' in navigator)void navigator.serviceWorker.register('/goldx-notifications.js')
+        .then(()=>navigator.serviceWorker.ready).then(reg=>reg.showNotification(title,{body,tag:dedupeKey,silent:prefs.audioEnabled}))
+        .catch(()=>console.warn('Desktop delivery unavailable. See Outcomes.'));
     }
   }
 

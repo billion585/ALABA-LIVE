@@ -1,7 +1,7 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * ZACKSBOT MT5 BRIDGE PRO 2.0 CONNECTION MODAL
+ * GOLDX MT5 BRIDGE PRO 2.0 CONNECTION MODAL
  * Connects the hosted quant terminal to the user's Read-Only FastAPI + MetaTrader5 bridge (bridge.py)
  * via server-side HTTPS/WSS proxy routes. Tokens stay strictly in server memory / env vars.
  */
@@ -143,7 +143,7 @@ export const Mt5BridgeModal: React.FC<Mt5BridgeModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold text-slate-100">ZACKSBOT MT5 Bridge Pro 2.0</h3>
+                <h3 className="text-base font-bold text-slate-100">GOLDX MT5 Bridge Pro 2.0</h3>
                 <span className="px-1.5 py-0.5 rounded border border-cyan-700/60 bg-cyan-950/60 text-cyan-300 font-mono text-[10px]">
                   READ ONLY
                 </span>

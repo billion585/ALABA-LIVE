@@ -17,7 +17,8 @@ while(!stopping){
   child=spawn(process.execPath,['--import','tsx','server.ts','--port',String(port)],{windowsHide:true,stdio:'inherit',
     env:{...process.env,PORT:String(port),NODE_ENV:'production',HOST:host,MT5_READ_ONLY:'1',SPOT_RECORD_ALWAYS:'1'}});
   const current=child;
-  let ended=false,failures=0;
+  let ended=false,failures=0,ready=false;
+  const startupDeadline=Date.now()+180000;
   current.once('exit',()=>{ended=true});
   current.once('error',()=>{ended=true});
   console.log(new Date().toISOString(),'Supervising local paper server',current.pid);
@@ -28,8 +29,9 @@ while(!stopping){
       const r=await fetch('http://127.0.0.1:3000/api/paper',{signal:AbortSignal.timeout(5000)});
       const report=await r.json();
       if(!r.ok||!report.beat||Math.abs(Date.now()-report.beat)>15000)throw Error();
-      failures=0;backoff=3000;
+      ready=true;failures=0;backoff=3000;
     }catch{
+      if(!ready&&Date.now()<startupDeadline)continue;
       console.warn(new Date().toISOString(),'Missing worker heartbeat',++failures);
       if(failures>=4&&!ended&&!stopping)current.kill();
     }

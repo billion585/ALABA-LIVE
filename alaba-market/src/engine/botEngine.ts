@@ -44,7 +44,7 @@ export function createInitialBotState(initialBalance: number = 10000, initialEqu
     closedTrades: [],
     lastTradeTimestamp: 0,
     executionLogs: [
-      `[${new Date().toISOString()}] Zacks Active TP-Shield Bot initialized in PAPER TRADING mode. Account Balance: $${initialBalance.toFixed(2)}`,
+      `[${new Date().toISOString()}] GOLDX Active TP-Shield Bot initialized in PAPER TRADING mode. Account Balance: $${initialBalance.toFixed(2)}`,
     ],
   };
 }

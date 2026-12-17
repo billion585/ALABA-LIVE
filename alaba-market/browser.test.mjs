@@ -25,7 +25,7 @@ try{
   const page=await browser.newPage({viewport:{width:1550,height:950}});
   page.setDefaultTimeout(60000);
   page.setDefaultNavigationTimeout(120000);
-  let feed=false,position=false; const errors=[];
+  let feed=false,position=null,loss=false; const errors=[];
   page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
   await page.route('**/*',async route=>{
     const url=route.request().url();
@@ -34,12 +34,15 @@ try{
       const q={symbol:'SWISSQUOTE:XAUUSD',provider:'Swissquote fixture',timestamp:Date.now(),bid:2400.1,ask:2400.6,price:2400.35,spread:.5};
       return route.fulfill({json:url.includes('multi-quotes')?{[q.symbol]:q}:q});
     }
-    if(position&&url===base+'/api/paper'){
-      const response=await route.fetch();
-      const report=await response.json();
+    if(position&&url===base+'/api/paper'&&route.request().method()==='GET'){
+      const report={...position,beat:Date.now()};
       const symbol='SWISSQUOTE:XAUUSD';
-      report.positions=[{id:'demo',setupId:'demo-paper',openTime:Date.now()-3000,status:'OPEN',symbol,direction:'BUY',entryPrice:2398,currentPrice:2400,stopLoss:2399,originalStopLoss:2396,
+      report.positions=[{confirmedBy:['DECISION_ENGINE','M1_10_STAGE'],id:'demo',setupId:'demo-paper',openTime:Date.now()-3000,status:'OPEN',symbol,direction:'BUY',entryPrice:2398,currentPrice:2400,stopLoss:2399,originalStopLoss:2396,
         tp1:2400,tp2:2402,tp3:2405,tp1Hit:true,initialLots:.1,remainingLots:.05,unrealizedPnL:10.5,realizedPnL:9.65}];
+      if(loss){
+        const closed={...report.positions[0],id:'loss-2',setupId:'paper-loss',tp1Hit:false,stopLoss:2396,currentPrice:2395.95,closeTime:Date.now(),status:'CLOSED_SL',realizedPnL:-21,unrealizedPnL:0,remainingLots:0};
+        report.closedTrades=[closed];report.latest=[closed];report.total=1;
+      }
       report.quote={symbol,provider:'Swissquote fixture',timestamp:Date.now(),ageMs:0,isStale:false,sourceType:'REST_POLL',
         dataState:'LIVE_VERIFIED',validationStatus:'LIVE_VERIFIED',bid:2400.1,ask:2400.6,mid:2400.35,spread:.5};
       return route.fulfill({json:report});
@@ -51,7 +54,21 @@ try{
   });
   await page.goto(base,{waitUntil:'domcontentloaded'});
   await page.getByText(/Paper selection/).first().waitFor();
+  await page.locator('.gx-cards button').nth(2).click();
+  const chart=page.locator('main .gx-frame').first();
+  await chart.getByText('Full screen',{exact:true}).click();
+  await chart.getByText('Exit full screen').click();
+  await chart.getByText('Minimize').click();
+  await chart.getByText('Restore').click();
+  await page.locator('.gx-cards button').last().click();
+  console.log('GOLDX chart controls passed');
   const desk=page.getByTestId('paper-server');
+  await desk.getByText(/^Shadow lab/).click();
+  await desk.getByText(/Download sampled quote paths/).waitFor();
+  const archive=await fetch(base+'/api/paper/research');
+  assert.equal(archive.status,200);
+  assert.deepEqual(await archive.json(),[]);
+  await desk.getByText(/^Shadow lab/).click();
   await desk.getByRole('button',{name:'Pause server entries'}).click();
   await desk.getByText('Resume server entries').waitFor();
   await desk.getByText(/Edit server capital/).click();
@@ -98,17 +115,35 @@ try{
   await page.reload({waitUntil:'domcontentloaded'});
   await page.getByTestId('spot-price').filter({hasText:'2,400.35'}).waitFor({timeout:60000});
   assert.match(await page.locator('body').innerText(),/exceeds/i);
-  position=true;
+  // Isolate the progress fixture from repeated background polling.
+  const snapshot=await fetch(base+'/api/paper',{signal:AbortSignal.timeout(30000)});
+  assert.equal(snapshot.status,200);
+  position=await snapshot.json();
+  assert.equal(position.positions.length,0);
   await desk.getByText(/BE reached/).waitFor();
+  for(const id of ['DECISION_ENGINE','M1_10_STAGE'])await page.locator('[data-engine='+id+']').getByText('Paper BUY').waitFor();
+  console.log('Engine grid shows both confirming engines during a fill');
   assert.match(await desk.innerText(),/Exit quote .2400.10/);
   assert.match(await desk.innerText(),/To next target .1.90/);
   console.log('Open paper trade progress and executable exit quote passed');
   await page.getByText(/^Outcomes \(/).first().click();
-  await page.getByTestId('paper-outcomes').getByText(/demo-paper/).waitFor();
+  const outcomes=page.getByTestId('paper-outcomes');
+  await outcomes.locator(':scope > article').filter({hasText:/demo-paper/}).first().waitFor();
+  await outcomes.getByText(/Alert history/).click();
+  await outcomes.getByLabel('Search alerts').fill('demo-paper');
+  await outcomes.getByText(/Paper entry .*BUY/).first().waitFor();
+  assert.ok(await page.evaluate(()=>JSON.parse(localStorage.getItem('goldx.alerts.v1')||'[]').some(x=>x.body.includes('demo-paper'))));
+  console.log('Paper alert journal and search passed');
   assert.equal(await page.getByText('Close Now',{exact:true}).count(),0);
   await page.getByText(/^Setup research/).click();
   await page.getByText(/Hypothetical setups/).waitFor();
   console.log('Paper execution and research separation passed');
+  loss=true;
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('goldx.alerts.v1')||'[]').some(x=>x.eventType==='SL_HIT'&&x.body.includes('paper-loss')));
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.getByTestId('paper-server').getByText(/BE reached/).waitFor();
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('goldx.alerts.v1')).filter(x=>x.eventType==='SL_HIT'&&x.body.includes('paper-loss')).length),1);
+  console.log('Stop-loss alert survived reload without duplication');
   await page.unrouteAll({behavior:'wait'});
   assert.deepEqual(errors,[]);
   console.log('Edge offline, report, file import, capital and archive reload passed');

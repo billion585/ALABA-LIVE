@@ -183,7 +183,7 @@ export const SetupOutcomeLedgerModal: React.FC<SetupOutcomeLedgerModalProps> = (
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `zacks-setup-outcomes-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `goldx-setup-outcomes-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

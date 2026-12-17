@@ -1,10 +1,11 @@
+import {serveDemo} from './goldBridge';
 import {watch} from './godsEye';
 import {localReader} from './mt5Reader';
 import {snapshot} from './src/engine/auditSnapshot';
 import {usable} from './src/engine/evidence';
-import {commentary} from './openaiAudit';
+import {configuredCommentary,auditConfig} from './openaiAudit';
 import {installPaper} from './paperService';
-import {sourceTime} from './src/engine/feedRouter';
+import {sourceTime,coherentBook} from './src/engine/feedRouter';
 import {readFileSync,existsSync} from 'node:fs';
 import {writeFile,rename} from 'node:fs/promises';
 import {brokerCheck} from './src/engine/exposure';
@@ -17,7 +18,7 @@ let lastSwissTime=0;
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * ZACKS XAUUSD FULL-STACK SERVER ENTRY POINT
+ * GOLDX XAUUSD FULL-STACK SERVER ENTRY POINT
  * Express backend running Vite in development, managing server-side Gemini 4 API calls
  * (unary, streaming, AURA-CORE v5, and Live API) and cached multi-source TradingView live proxies.
  */
@@ -88,22 +89,23 @@ app.use(express.json({ limit: '1mb' }));
 app.get('/api/health', (_req, res) => {
   const clock=Date.now();
   const fresh=Object.values(multiQuotesCache?.data??{}).filter(q=>q.timestamp<=clock&&clock-q.timestamp<=5000).length;
-  res.json({ ok: true, archiveHealth,scannerStatus,swissStatus,scannerRetryAt,freshSpotFeeds:fresh, marketReady:fresh>=2, port: PORT, env: isProd ? 'production' : 'development', timestamp: Date.now() });
+  res.json({ ok: true, geminiConfigured:!!ai,archiveHealth,scannerStatus,swissStatus,scannerRetryAt,freshSpotFeeds:fresh, marketReady:fresh>=2, port: PORT, env: isProd ? 'production' : 'development', timestamp: Date.now() });
 });
 
 // Initialize Gemini Server Clients per gemini-api & gemini-interactions-api skills
-const apiKey = process.env.GEMINI_API_KEY || '';
-const ai = new GoogleGenAI({
+const configuredKey = process.env.GEMINI_API_KEY?.trim() || '';
+const apiKey = configuredKey.length>10 && configuredKey!=='MY_GEMINI_API_KEY' ? configuredKey : '';
+const ai = apiKey ? new GoogleGenAI({
   apiKey,
   httpOptions: {
     headers: {
       'User-Agent': 'aistudio-build',
     },
   },
-});
+}) : null;
 
 // Dedicated v1beta client for Gemini Decisions API (gemini-decision-1: zero output tokens, calibrated probabilities)
-const decisionsAi = new GoogleGenAI({
+const decisionsAi = apiKey ? new GoogleGenAI({
   apiKey,
   apiVersion: 'v1beta',
   httpOptions: {
@@ -111,7 +113,7 @@ const decisionsAi = new GoogleGenAI({
       'User-Agent': 'aistudio-build',
     },
   },
-});
+}) : null;
 
 const GEMINI_QUANT_MODEL = 'gemini-4-hydrogen';
 const GEMINI_DECISION_MODEL = 'gemini-decision-1';
@@ -198,7 +200,7 @@ async function fetchSwissquoteSpotXauUsd(): Promise<CachedQuote | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     const r = await fetch('https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ZacksGoldQuant/2.0)' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GOLDXGoldQuant/2.0)' },
       signal: controller.signal,
     });
     clearTimeout(timer);
@@ -265,6 +267,7 @@ function normalizeTvQuoteRow(
   d: any[],
   source: string,
   provider: string,
+  anchors:(CachedQuote|null)[],
 
 ): CachedQuote | null {
   const close = parseFloat(d?.[0]);
@@ -277,22 +280,12 @@ function normalizeTvQuoteRow(
   const changePercent = parseFloat(d?.[5]);
   const technicalRating = parseFloat(d?.[6]);
 
-  // TradingView scanner sometimes returns stale/lagging rawBid/rawAsk (> $0.50 away from close or wide spread > $0.40).
-  // Require strict BBO-to-close agreement (<= $0.50) and reject missing books.
-  const isRawBookValid =
-    Number.isFinite(rawBid) &&
-    Number.isFinite(rawAsk) &&
-    rawBid > 500 &&
-    rawAsk > rawBid &&
-    Math.abs(close - (rawBid + rawAsk) / 2) <= 0.50 &&
-    rawAsk - rawBid <= 2.5;
-
-  if (!isRawBookValid) return null;
+  if(!coherentBook(symbol,close,rawBid,rawAsk,Date.now(),anchors))return null;
   const bid = Number(rawBid.toFixed(2));
   const ask = Number(rawAsk.toFixed(2));
   const spread = Number((ask - bid).toFixed(2));
   const mid = Number(((bid + ask) / 2).toFixed(2));
-  const coherentPrice = isRawBookValid ? mid : Number(close.toFixed(2));
+  const coherentPrice = mid;
 
   const quote: CachedQuote = {
     symbol,
@@ -309,7 +302,6 @@ function normalizeTvQuoteRow(
     provider,
   };
 
-  lastKnownLiveQuote = quote;
   return quote;
 }
 
@@ -358,15 +350,16 @@ app.post('/api/gemini/analyze', async (req, res) => {
 
     const fallbackReport=snapshot(candidate);
     if(!usable(candidate.quoteSnapshot))return res.json({...fallbackReport,model:'LOCAL',geminiStatus:'UNAVAILABLE'});
-    const {OPENAI_API_KEY:key,OPENAI_MODEL:model}=process.env;
-    if(key&&model&&canCallGemini()&&req.socket.remoteAddress==='127.0.0.1'&&
-       req.headers.origin==='http://'+req.headers.host&&['localhost:'+PORT,'127.0.0.1:'+PORT].includes(req.headers.host!)){
-      lastGeminiCallTimestamp=Date.now();
-      const note=await commentary(candidate,key,model).catch(()=>null);
-      if(note)return res.json({...fallbackReport,regimeAnalysis:fallbackReport.regimeAnalysis+' / AI commentary: '+note,
-        model:'OpenAI '+model,geminiStatus:'UNAVAILABLE'});
+    const {provider,model,configured}=auditConfig();
+    if(provider!=='local'||process.env.AUDIT_PROVIDER){
+      const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress||'')&&
+        req.headers.origin==='http://'+req.headers.host&&['localhost:'+PORT,'127.0.0.1:'+PORT].includes(req.headers.host!);
+      const note=local&&configured?await configuredCommentary(candidate):null;
+      return res.json({...fallbackReport,regimeAnalysis:fallbackReport.regimeAnalysis+
+        (note?' / AI commentary on snapshot: '+note.text:configured?' / AI unavailable or cooling down. Local checks only.':''),
+        model:note?note.provider+' '+note.model:'LOCAL',geminiStatus:'UNAVAILABLE'});
     }
-    const hasValidApiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.trim().length > 10);
+    const hasValidApiKey = ai !== null && decisionsAi !== null;
     if (!hasValidApiKey || !canCallGemini()) {
       return res.json({
         ...fallbackReport,
@@ -488,7 +481,7 @@ app.post('/api/gemini/verify-setup', async (req, res) => {
       return res.json(cached.result);
     }
 
-    const hasValidApiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.trim().length > 10);
+    const hasValidApiKey = ai !== null && decisionsAi !== null;
     if (!hasValidApiKey) {
       return res.status(503).json({
         model: GEMINI_DECISION_MODEL,
@@ -723,7 +716,7 @@ app.post('/api/gemini/analyze-stream', async (req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
 
-    const hasValidApiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.trim().length > 10);
+    const hasValidApiKey = ai !== null && decisionsAi !== null;
     if (!hasValidApiKey || !canCallGemini()) {
       res.write(`data: ${JSON.stringify({ text: 'Macro analysis complete (live deterministic quantitative report verified).' })}\n\n`);
       res.write('data: [DONE]\n\n');
@@ -923,7 +916,7 @@ app.post('/api/aura/evaluate', async (req, res) => {
       stream.session_phase === 'LATE_NY_ROLLOVER' ||
       stream.economic_calendar?.high_impact_news_next_30min;
 
-    const hasValidApiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.trim().length > 10);
+    const hasValidApiKey = ai !== null && decisionsAi !== null;
 
     if (!isHardBlockedSessionOrNews && hasValidApiKey && canCallGemini()) {
       try {
@@ -1084,7 +1077,7 @@ app.post('/api/gemini/trade-guardian', async (req, res) => {
       timestamp: Date.now(),
     };
 
-    const hasValidApiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.trim().length > 10);
+    const hasValidApiKey = ai !== null && decisionsAi !== null;
     if (hasValidApiKey && canCallGemini()) {
       try {
         lastGeminiCallTimestamp = Date.now();
@@ -1152,7 +1145,7 @@ Ensure recommendedStopLoss NEVER widens risk past $${currentSl.toFixed(2)} and N
 const wss = new WebSocketServer({ noServer: true });
 
 wss.on('connection', async (clientWs: WebSocket) => {
-  if (!apiKey) {
+  if (!ai) {
     clientWs.send(JSON.stringify({ error: 'GEMINI_API_KEY is not configured on server' }));
     clientWs.close();
     return;
@@ -1166,7 +1159,7 @@ wss.on('connection', async (clientWs: WebSocket) => {
         speechConfig: {
           voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Zephyr' } },
         },
-        systemInstruction: 'You are an institutional quantitative trading assistant for the Zacks XAUUSD engine.',
+        systemInstruction: 'You are an institutional quantitative trading assistant for the GOLDX XAUUSD engine.',
       },
       callbacks: {
         onmessage: (message: LiveServerMessage) => {
@@ -1375,7 +1368,7 @@ async function loadSpot(): Promise<Record<string, CachedQuote>> {
 
   const headers = {
     'Content-Type': 'application/json',
-    'User-Agent': 'Mozilla/5.0 (compatible; ZacksQuant/2.0)',
+    'User-Agent': 'Mozilla/5.0 (compatible; GOLDXQuant/2.0)',
     Origin: 'https://www.tradingview.com',
     Referer: 'https://www.tradingview.com/',
   };
@@ -1408,7 +1401,7 @@ async function loadSpot(): Promise<Record<string, CachedQuote>> {
   const parseList = (list: any[], sourceLabel: string) => {
     for (const item of list) {
       if (!item || !item.s || !item.d) continue;
-      const q = normalizeTvQuoteRow(item.s, item.d, sourceLabel, `TradingView (${item.s})`);
+      const q = normalizeTvQuoteRow(item.s, item.d, sourceLabel, `TradingView (${item.s})`,[mt5BridgeLatestQuote,swissData.status==="fulfilled"?swissData.value:null]);
       if (q) {
         const last=lastScannerBook.get(item.s);
         if(last && last.bid===q.bid && last.ask===q.ask){
@@ -1416,6 +1409,7 @@ async function loadSpot(): Promise<Record<string, CachedQuote>> {
           if(Date.now()-last.timestamp>5000)continue;
         }
         lastScannerBook.set(item.s,q);
+        lastKnownLiveQuote=q;
         results[item.s] = q;
         tvQuoteCache[item.s] = { data: q, fetchedAt: q.timestamp };
       }
@@ -1500,7 +1494,7 @@ app.get('/api/tradingview/quote', async (req, res) => {
         return res.json(mt5BridgeLatestQuote);
       }
       return res.status(503).json({
-        error: mt5BridgeRuntime.lastError || 'ZACKSBOT MT5 Bridge Pro 2.0 is disconnected or quote is stale (> 5s).',
+        error: mt5BridgeRuntime.lastError || 'GOLDX MT5 Bridge Pro 2.0 is disconnected or quote is stale (> 5s).',
       });
     }
 
@@ -1584,7 +1578,7 @@ app.get('/api/economic-calendar', async (_req, res) => {
     const timer = setTimeout(() => controller.abort(), 5000);
     const r = await fetch(tvCalUrl, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; ZacksGoldQuant/2.0)',
+        'User-Agent': 'Mozilla/5.0 (compatible; GOLDXGoldQuant/2.0)',
         Origin: 'https://www.tradingview.com',
         Referer: 'https://www.tradingview.com/',
       },
@@ -1631,7 +1625,7 @@ app.get('/api/economic-calendar', async (_req, res) => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 4000);
         const r = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ZacksGoldQuant/2.0)' },
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GOLDXGoldQuant/2.0)' },
           signal: controller.signal,
         });
         clearTimeout(timer);
@@ -1773,7 +1767,7 @@ app.post('/api/broker/test', async (req, res) => {
     const payloadStr = JSON.stringify(bodyObj);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'User-Agent': 'ZacksGoldExecutionBridge/2.0',
+      'User-Agent': 'GOLDXGoldExecutionBridge/2.0',
     };
     if (process.env.BROKER_WEBHOOK_SECRET) {
       headers['X-Zacks-Signature'] = crypto
@@ -1899,7 +1893,7 @@ async function inactiveBrokerAdapter(req:express.Request,res:express.Response){
     const payloadStr = JSON.stringify(payloadObj);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'User-Agent': 'ZacksGoldExecutionBridge/2.0',
+      'User-Agent': 'GOLDXGoldExecutionBridge/2.0',
     };
     if (process.env.BROKER_WEBHOOK_SECRET) {
       headers['X-Zacks-Signature'] = crypto
@@ -1941,7 +1935,7 @@ async function inactiveBrokerAdapter(req:express.Request,res:express.Response){
 }
 
 // -------------------------------------------------------------
-// ZACKSBOT MT5 BRIDGE PRO 2.0 LIVE STREAM & HTTP PROXY
+// GOLDX MT5 BRIDGE PRO 2.0 LIVE STREAM & HTTP PROXY
 // Connects securely server-side to user's FastAPI bridge.py (/health, /market/snapshot, /ws)
 // Keeps MT5_BRIDGE_TOKEN strictly on the server (process.env or server memory only).
 // -------------------------------------------------------------
@@ -2001,6 +1995,7 @@ let mt5PingTimer: NodeJS.Timeout | null = null;
 
 
 const localMT5=localReader(history,ingestMt5BridgeSnapshot,()=>mt5BridgeRuntime.enabled||!!process.env.MT5_BRIDGE_URL);
+serveDemo(localMT5,()=>mt5BridgeRuntime.latestSnapshot);
 function getEffectiveMt5Token(supplied?: string): string {
   const cleaned = typeof supplied === 'string' ? supplied.trim() : '';
   if (cleaned) return cleaned;
@@ -2147,7 +2142,7 @@ function ingestMt5BridgeSnapshot(raw: any): Mt5BridgeTickSnapshot | null {
   }
   const isStale=false;
   const tick: Mt5BridgeTickSnapshot = {
-    service: String(raw.service || 'ZACKSBOT MT5 BRIDGE PRO'),
+    service: String(raw.service || 'GOLDX MT5 BRIDGE PRO'),
     status: isStale ? 'stale' : 'connected',
     mode: String(raw.mode || 'READ_ONLY'),
     symbol,
@@ -2181,7 +2176,7 @@ function ingestMt5BridgeSnapshot(raw: any): Mt5BridgeTickSnapshot | null {
     changePercent: 0,
     technicalRating: 0,
     timestamp: Math.min(timestamp,now-Math.round(ageSec*1000)),
-    source: `ZACKSBOT MT5 Bridge (${tick.symbol})`,
+    source: `GOLDX MT5 Bridge (${tick.symbol})`,
     provider: raw.service==='Local MT5 terminal'?'MT5 Terminal ('+symbol+')':`MT5 Bridge Pro 2.0 (${tick.symbol})`,
   };
 
@@ -2355,7 +2350,7 @@ async function fetchMt5HealthAndSnapshot(baseHttpUrl: string, token: string) {
   let healthData: any = null;
   if (healthRes.ok) {
     healthData = await healthRes.json();
-    mt5BridgeRuntime.service = String(healthData?.service || 'ZACKSBOT MT5 BRIDGE PRO');
+    mt5BridgeRuntime.service = String(healthData?.service || 'GOLDX MT5 BRIDGE PRO');
     mt5BridgeRuntime.version = String(healthData?.version || '2.0.0');
     mt5BridgeRuntime.mode = String(healthData?.mode || 'READ_ONLY');
   }
@@ -2366,7 +2361,7 @@ async function fetchMt5HealthAndSnapshot(baseHttpUrl: string, token: string) {
     method: 'GET',
     headers: {
       'X-Bridge-Token': token,
-      'User-Agent': 'ZacksGoldMT5Relay/2.0',
+      'User-Agent': 'GOLDXGoldMT5Relay/2.0',
     },
     redirect: 'error',
     signal: snapController.signal,
@@ -2498,7 +2493,7 @@ app.post('/api/mt5-bridge/connect', async (req, res) => {
       health: healthData,
       snapshot: mt5BridgeRuntime.latestSnapshot,
       status: getPublicMt5BridgeStatus(),
-      message: 'ZACKSBOT MT5 Bridge Pro 2.0 WebSocket stream authenticated and active.',
+      message: 'GOLDX MT5 Bridge Pro 2.0 WebSocket stream authenticated and active.',
     });
   } catch (err: any) {
     return res.status(502).json({
@@ -2520,7 +2515,7 @@ app.post('/api/mt5-bridge/disconnect', (_req, res) => {
   res.json({
     ok: true,
     status: getPublicMt5BridgeStatus(),
-    message: 'Disconnected from ZACKSBOT MT5 Bridge Pro 2.0.',
+    message: 'Disconnected from GOLDX MT5 Bridge Pro 2.0.',
   });
 });
 
@@ -2566,7 +2561,7 @@ void (async () => {
       mt5BridgeRuntime.baseUrl = check.baseHttpUrl;
       mt5BridgeRuntime.runtimeToken = envToken;
       connectMt5BridgeWs(check.wsUrl, envToken);
-      console.info(`[MT5 Bridge] Auto-connecting to ZACKSBOT MT5 Bridge Pro 2.0 at ${check.baseHttpUrl}`);
+      console.info(`[MT5 Bridge] Auto-connecting to GOLDX MT5 Bridge Pro 2.0 at ${check.baseHttpUrl}`);
     }
   }
 })();
@@ -2603,5 +2598,5 @@ if (!isProd) {
 }
 
 httpServer.listen(PORT, process.env.HOST || '0.0.0.0', () => {
-  console.log(`Zacks XAUUSD Server listening on port ${PORT} (dev mode: ${!isProd})`);
+  console.log(`GOLDX XAUUSD Server listening on port ${PORT} (dev mode: ${!isProd})`);
 });

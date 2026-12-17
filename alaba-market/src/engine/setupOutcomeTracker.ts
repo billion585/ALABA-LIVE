@@ -1,3 +1,4 @@
+import {entryQuality} from './impulse';
 import {momentumGate} from './impulse';
 import {spot} from './archive';
 import {DEFAULT_GOLD_SPECS as specs} from './riskEngine';
@@ -91,7 +92,7 @@ export function registerGeneratedSetup(
   const contract=input.contract??specs;
   const q = input.quote;
   if (!q || !usable(q) || (input.review && (!input.review.live || q.symbol!==input.symbol ||
-    !(q.spread<=input.review.maxSpread) || momentumGate(input.review.bars,input.direction,Date.now(),q)))) return { records: existing, created: null };
+    !(q.spread<=input.review.maxSpread) || entryQuality(input.review.bars,input.direction,Date.now(),q,input.stopLossPrice,contract.defaultSlippage+contract.commissionPerLot/contract.contractSize)))) return { records: existing, created: null };
   const now = input.generatedAt ?? q?.timestamp ?? Date.now();
   const isBuy = input.direction === 'BUY';
   const executable=isBuy?q.ask:q.bid;
@@ -120,7 +121,7 @@ export function registerGeneratedSetup(
   const alreadyExists = existing.some((r) => {
     if (r.provider !== q.provider || r.feedSymbol !== q.symbol) return false;
     if (
-      r.setupFingerprint === input.setupFingerprint &&
+      r.engineSource === input.engineSource && r.setupFingerprint === input.setupFingerprint &&
       (r.status === 'TRACKING_LIVE' || now - r.generatedAt < DEDUPE_WINDOW_MS)
     ) {
       return true;
@@ -130,6 +131,8 @@ export function registerGeneratedSetup(
       r.symbol === input.symbol &&
       r.direction === input.direction;
     if (!sameStream) return false;
+    // A long-running losing setup also needs a cooldown measured from exit.
+    if(r.resolvedAt && r.realizedR<0 && now>=r.resolvedAt && now-r.resolvedAt<DEDUPE_WINDOW_MS)return true;
     if (r.status === 'TRACKING_LIVE') return true;
     const withinCooldown = now - r.generatedAt < DEDUPE_WINDOW_MS;
     const withinPriceCluster = Math.abs(r.entryPrice - input.entryPrice) <= Math.max(2.0, riskPoints * 1.5);
@@ -252,7 +255,7 @@ export function updateSetupOutcomesWithLiveTick(
 
     const riskPts = rec.riskPoints;
 
-    // Outlier / Basis-Jump Spike Guard: ignore anomalous single-tick jumps (> $10 and > 3.0x riskPts) so feed reconnects never falsely trigger SL!
+    // Preserve adverse gaps in the result. Incomplete paths are excluded from training.
     const boundedEvalForMae = evalPrice;
     const favDist = isBuy ? evalPrice - rec.entryPrice : rec.entryPrice - evalPrice;
     const advDist = isBuy ? rec.entryPrice - boundedEvalForMae : boundedEvalForMae - rec.entryPrice;

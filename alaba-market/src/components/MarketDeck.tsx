@@ -1,3 +1,4 @@
+import {Frame} from './GoldX';
 import React,{useEffect,useState} from 'react';
 import {Activity,Pause,Play,Radio,SlidersHorizontal,Orbit} from 'lucide-react';
 import type {MarketQuote,Candle,TradingViewQuote} from '../types/trading';
@@ -57,7 +58,7 @@ export function MarketDeck(p:Props){
         <div className="deck-sub">{p.symbol} · {ok?Math.max(0,time-q.timestamp)+' ms old':'No current quote'}</div>
         <div className="deck-book">BID <b>{ok?money(q.bid):'—'}</b> ASK <b>{ok?money(q.ask):'—'}</b></div>
       </div>
-      <div className="tape">
+      <Frame><div className="tape">
         <div className="deck-kicker"><Activity size={14}/>{bars[idx]?when(bars[idx].timestamp)+' · '+money(bars[idx].close):'M1 CLOSE · WAT'}
           <div>{[15,30,60].map(n=><button key={n} aria-pressed={n===span} onClick={()=>setSpan(n)}>{n}m</button>)}</div>
         </div>
@@ -71,11 +72,13 @@ export function MarketDeck(p:Props){
         <div className="deck-sub">{count} continuous closed M1 bars · {fresh.length} recent sources</div>
         <progress value={Math.min(25,count)} max="25" aria-label="25 minute warm-up"/>
       </div>
+      </Frame>
       <div className="deck-run" role="status">
         <div className="deck-kicker"><Radio size={15}/> Paper selection
           <button className="paper-switch" disabled={!p.paper} onClick={p.onToggle}>{p.enabled?<Pause size={13}/>:<Play size={13}/>}{p.enabled?'Pause':'Start'}</button>
         </div>
         <strong>{reason}</strong>
+        {ok&&q.spread>p.limit&&!reason.includes("exceeds")&&<p className="peach">Spread {money(q.spread)} exceeds {money(p.limit)} limit</p>}
         <div className="deck-sub">Checks {p.checks} · Archive {p.archive}</div>
         <div className="deck-sub">{when(time)} WAT · {p.enabled&&p.paper?'Paper auto on':'Paper auto off'}</div>
       </div>

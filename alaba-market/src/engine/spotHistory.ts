@@ -1,9 +1,10 @@
 type Book={symbol:string;bid:number;ask:number;timestamp:number;provider:string};
 type Bar=[number,number,number,number,number,number,number];
 const periods=new Map([['1m',60000],['5m',300000],['15m',900000],['1h',3600000]]);
+type Feed={provider:string;last:number;bars:Map<string,Bar[]>;singletons?:Map<string,Bar[]>};
 // UTC buckets. Only confirmed same-provider MT5 history can fill absent buckets.
 export class SpotHistory {
-  private feeds=new Map<string,{provider:string;last:number;bars:Map<string,Bar[]>}>();
+  private feeds=new Map<string,Feed>();
   observe(q:Book, now=Date.now()){
     if(!q.provider || !/(^|:)(XAUUSD|GOLD)$/.test(q.symbol) || !(q.bid>500 && q.ask>q.bid && q.ask-q.bid<10) ||
       !Number.isSafeInteger(q.timestamp) || now<q.timestamp || now-q.timestamp>5000) return false;
@@ -31,26 +32,34 @@ export class SpotHistory {
     const feed=this.feeds.get('MT5:XAUUSD'),ms=periods.get(tf);
     if(!feed||feed.provider!==provider||!ms||!Array.isArray(rows)||rows.length>1500)return 0;
     const live=feed.bars.get(tf)??[],prior:Bar[]=[];
-    const recorded=new Set(live.map(bar=>bar[0]));
+    const recorded=new Map(live.map(bar=>[bar[0],bar]));
     let prev=0;
     for(const row of rows){
-      if(row.length!==6||!row.every(Number.isFinite))return 0;
+      if(!Array.isArray(row)||row.length!==6||!row.every(Number.isFinite))return 0;
       const [t,o,h,l,c,n]=row;
       if(t<=prev||t%ms||l<=500||h<Math.max(o,c)||l>Math.min(o,c)||!Number.isInteger(n)||n<1)return 0;
       prev=t;
-      if(t+ms<=now&&t+ms<=feed.last&&!recorded.has(t))prior.push([t,o,h,l,c,n,t+ms]);
+      // A single observation never qualified as a continuous candle.
+      const existing=recorded.get(t);
+      if(t+ms<=now&&t+ms<=feed.last&&n>=2&&(!existing||existing[5]===1))prior.push([t,o,h,l,c,n,t+ms]);
     }
     if(!prior.length)return 0;
-    const merged=[...prior,...live].sort((a,b)=>a[0]-b[0]).slice(-1500);
+    const replacements=new Set(prior.map(row=>row[0]));
+    const repaired=live.filter(row=>replacements.has(row[0]));
+    if(repaired.length){
+      feed.singletons??=new Map();
+      feed.singletons.set(tf,[...(feed.singletons.get(tf)??[]),...repaired].slice(-1500));
+    }
+    const merged=[...prior,...live.filter(row=>!replacements.has(row[0]))].sort((a,b)=>a[0]-b[0]).slice(-1500);
     feed.bars.set(tf,merged);
-    return merged.filter(bar=>!recorded.has(bar[0])).length;
+    return merged.filter(bar=>replacements.has(bar[0])).length;
   }
   snapshot(){
-    return [...this.feeds].map(([symbol,{provider,last,bars}])=>({symbol,provider,last,bars:[...bars]}));
+    return [...this.feeds].map(([symbol,{provider,last,bars,singletons}])=>({symbol,provider,last,bars:[...bars],singletons:[...(singletons??[])]}));
   }
   restore(data:unknown,now=Date.now()){
     if(!Array.isArray(data))throw Error('Invalid history');
-    const recovered=new Map<string,{provider:string;last:number;bars:Map<string,Bar[]>}>();
+    const recovered=new Map<string,Feed>();
     for(const f of data){
       if(!['OANDA:XAUUSD','FOREXCOM:XAUUSD','TVC:GOLD','SWISSQUOTE:XAUUSD','MT5:XAUUSD'].includes(f.symbol)||
          typeof f.provider!=='string'||!f.provider||!Number.isSafeInteger(f.last)||f.last>now||!Array.isArray(f.bars))throw Error('Invalid source');
@@ -68,9 +77,20 @@ export class SpotHistory {
         }
         bars.set(tf,list);
       }
-      recovered.set(f.symbol,{provider:f.provider,last:f.last,bars});
+      const singletons=new Map<string,Bar[]>();
+      for(const [tf,list] of f.singletons??[]){
+        const ms=periods.get(tf);
+        if(!ms||!Array.isArray(list)||list.length>1500||list.some(row=>!Array.isArray(row)||row.length!==7||
+          !row.every(Number.isFinite)||row[0]<=0||row[0]%ms||row[6]!==row[0]+ms||row[6]>f.last||
+          row[5]!==1||row[1]<=500||row.slice(2,5).some(p=>p!==row[1])))throw Error('Invalid singleton archive');
+        singletons.set(tf,list);
+      }
+      recovered.set(f.symbol,{provider:f.provider,last:f.last,bars,singletons});
     }
     this.feeds=recovered;
+  }
+  matches(symbol:string,provider:string){
+    return this.feeds.get(symbol)?.provider===provider;
   }
   read(symbol:string,tf:string,limit:number){
     return this.feeds.get(symbol)?.bars.get(tf)?.slice(-Math.min(1500,Math.max(1,Math.floor(limit))))??[];

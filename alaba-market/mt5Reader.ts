@@ -4,7 +4,7 @@ import {sourceTime} from './src/engine/feedRouter';
 import type {SpotHistory} from './src/engine/spotHistory';
 
 export function localReader(history:SpotHistory,receive:(data:any)=>unknown,inUse:()=>boolean){
-  const status={state:'Off',sourceTime:0,last:0,symbol:'',restarts:0,history:0};
+  const status={depth:[] as number[][],demo:false,state:'Off',sourceTime:0,last:0,symbol:'',restarts:0,history:0};
   if(process.env.MT5_READ_ONLY!=='1'||process.env.LOCAL_QA==='1'||process.env.HOST!=='127.0.0.1')return status;
   let previous=0,delay=5000;
   function start(){
@@ -24,17 +24,19 @@ export function localReader(history:SpotHistory,receive:(data:any)=>unknown,inUs
       try{
         const r=JSON.parse(line),now=Date.now();
         heartbeat=now;
-        if(r.error){status.state=r.error;return}
+        if(r.error){status.demo=false;status.state=r.error;return}
         if(r.bars){
           if(r.symbol===status.symbol)status.history+=history.seedMT5(r.tf,r.bars,now,'MT5 Terminal ('+r.symbol+')');
           return;
         }
+        status.demo=r.demo===true;
         const stamp=sourceTime(r.ts,now);
         if(!stamp||r.ts<previous){status.state='Stale tick or clock skew';return}
         if(previous===r.ts)return;
         const ok=receive({...r,status:'connected',service:'Local MT5 terminal',mode:'READ_ONLY',account_connected:true,
           tick_timestamp_utc:new Date(stamp).toISOString(),tick_age_seconds:(now-stamp)/1000});
         if(!ok){status.state='Book rejected';return}
+        status.depth=Array.isArray(r.depth)?r.depth.filter((v:any)=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&[1,2].includes(v[0])&&v[1]>500&&v[2]>0):[];
         previous=r.ts;status.sourceTime=r.ts;delay=5000;status.symbol=r.symbol;status.last=stamp;status.state='Receiving';
       }catch{status.state='Invalid feed message'}
     });

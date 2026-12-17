@@ -2,7 +2,7 @@ import {usable} from '../engine/evidence';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * ZACKS TACTICAL QUANTITATIVE LEVEL CHART
+ * GOLDX TACTICAL QUANTITATIVE LEVEL CHART
  * Canvas-rendered candlestick chart displaying exact calculated Entry, SL, TP1/2/3 coordinates.
  * Eliminates display conflicts and provides rock-solid coordinate overlays.
  */

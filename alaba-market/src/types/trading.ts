@@ -364,7 +364,7 @@ export interface ScalpForecast {
   macroDemandFloorTP3: number;     // Final runner target
   reversalDangerPrice: number;     // Key level where buyers absorb sell flow
   reversalZone: { high: number; low: number; description: string };
-  reversalProbabilityPercent: number; // e.g. 85%
+  reversalProbabilityPercent: number | null;
   takeProfitGuideline: string;     // Explicit scalper instruction
   forecastTrajectory: ScalpTrajectoryStep[];
 }

@@ -52,7 +52,7 @@ const SUPPORTED_SYMBOLS = [
 
   { id:'SWISSQUOTE:XAUUSD',label:'Swissquote XAUUSD',shortLabel:'Swissquote' },
   { id: 'TVC:GOLD', label: 'TVC GOLD', shortLabel: 'TVC' },
-  { id: 'MT5:XAUUSD', label: 'ZACKSBOT MT5 Bridge Pro 2.0', shortLabel: 'MT5 Pro' },
+  { id: 'MT5:XAUUSD', label: 'GOLDX MT5 Bridge Pro 2.0', shortLabel: 'MT5 Pro' },
 ];
 
 export const TradingViewSyncBar: React.FC<TradingViewSyncBarProps> = ({
@@ -287,7 +287,7 @@ export const TradingViewSyncBar: React.FC<TradingViewSyncBarProps> = ({
                   ? 'bg-rose-950/70 border-rose-600/70 text-rose-300'
                   : 'bg-slate-950 border-slate-700 text-amber-300 hover:border-amber-500/60'
           }`}
-          title="Configure and connect your ZACKSBOT MT5 BRIDGE PRO 2.0 live XAUUSD feed"
+          title="Configure and connect your GOLDX MT5 BRIDGE PRO 2.0 live XAUUSD feed"
         >
           <Cable className="w-3.5 h-3.5" />
           <span>
