@@ -1,6 +1,7 @@
+import {approvalJournal} from './approvalJournal';
 import {localAudit,stopCooldown} from './src/engine/localAudit';
 import {shadowService} from './shadowService';
-import {explain,auditConfig} from './openaiAudit';
+import {explain,auditConfig,primaryAudit} from './openaiAudit';
 import {impulse} from './src/engine/impulse';
 import {panel,confirmation,type Votes} from './src/engine/paperConsensus';
 import {forward} from './src/engine/forward';
@@ -36,7 +37,8 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
   const lab=shadowService(file);
   let observed:MarketQuote[]=[];
   let researchBars:ReturnType<typeof continuous>=[];
-  const evaluate=panel();
+  const approvals=approvalJournal(file);
+  const evaluate=panel(approvals.record);
   let observation='';
   let evaluated=false;
   let votes:Votes={};
@@ -66,6 +68,16 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     return ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&
       ['127.0.0.1:'+port,'localhost:'+port].includes(req.headers.host);
   }
+  app.get('/api/paper/approvals',(req,res)=>{
+    if(!local(req))return res.sendStatus(403);
+    res.set('Cache-Control','no-store').attachment('goldx-approvals.json').json(approvals.all());
+  });
+  app.post('/api/paper/approvals',(req,res)=>{
+    if(!local(req)||req.headers.origin!=='http://'+req.headers.host||!req.is('application/json'))return res.sendStatus(403);
+    const id=approvals.record(req.body);
+    if(!id)return res.sendStatus(approvals.report().error?503:400);
+    res.json({id});
+  });
   app.get('/api/paper/research',(req,res)=>{
     if(!local(req))return res.sendStatus(403);
     res.set('Cache-Control','no-store').attachment('shadow-research.json').json(lab.export());
@@ -77,7 +89,7 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     nextCheck=Date.now()+60000;
     const results=await Promise.all(['openai','groq','ollama'].map(async provider=>{
       const {configured,model}=auditConfig({...process.env,AUDIT_PROVIDER:provider});
-      if(!configured)return [provider,'Not configured'];
+      if(!configured)return [provider,provider==='ollama'?'No local model selected':'Missing '+provider.toUpperCase()+'_API_KEY'];
       const key=provider==='openai'?process.env.OPENAI_API_KEY:provider==='groq'?process.env.GROQ_API_KEY:'';
       const note=await explain(JSON.stringify({status:'Connection test',failed:[]}),provider,model,key||'').catch(()=>null);
       return [provider,note?'Verified '+model:'No valid response'];
@@ -89,7 +101,7 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     const {bot,risk,revision,entries,rows}=state;
     const sample=rows.filter(r=>r.resolvedAt&&r.observedFill&&!r.truncated&&Number.isFinite(r.realizedR)&&Number.isFinite(r.costR));
     const trades=bot.closedTrades;
-    res.set('Cache-Control','no-store').json({beat,evaluated,learning:localAudit(lab.export()),signals:rows.filter((r,i)=>i<25||r.status==='TRACKING_LIVE').map(({path,importedPath,...s})=>s),lab:lab.report(),audit:auditConfig(),observation,reason:issue||reason,quote,minutes,revision,entries,risk,
+    res.set('Cache-Control','no-store').json({beat,books:books(),approvals:approvals.report(),evaluated,learning:localAudit(lab.export()),signals:rows.filter((r,i)=>i<25||r.status==='TRACKING_LIVE').map(({path,importedPath,...s})=>s),lab:lab.report(),audit:primaryAudit(),observation,reason:issue||reason,quote,minutes,revision,entries,risk,
       contract:state.contract,votes,dailyRealizedPnL:bot.dailyRealizedPnL,closedTrades:trades,executionLogs:bot.executionLogs,enabled:bot.enabled,balance:bot.balance,equity:bot.equity,positions:bot.positions,latest:trades.slice(0,5),
       forward:forward(trades),samples:sample.length,tracking:rows.filter(r=>r.status==='TRACKING_LIVE').length,
       wins:trades.filter(p=>p.realizedPnL>0).length,total:trades.length,net:trades.reduce((a,p)=>a+p.realizedPnL,0)});
@@ -140,6 +152,7 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
       if(result.changed){state.rows=result.records;dirty=true}
     }
     if(dirty)save();
+    approvals.mark(observed,now);
     if(!quote&&all.some(p=>(!open||p.symbol===open.symbol)&&!history.matches(p.symbol,p.provider)))return 'Waiting for matching quote and candle provider';
     if(!quote)return 'Waiting for a fresh book'+(open?' on '+open.symbol:'');
     const q=quote;
@@ -196,7 +209,7 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     }
     const {signal,levels}=choice.pick;
     if(issue||signal.id===state.lastEntry||signal.direction!==l.direction)return 'No new aligned signal';
-    if(stopCooldown(state.bot.closedTrades,q.symbol,signal.direction,now))return 'Same-side stop loss / 15-minute cooldown';
+    if(stopCooldown(state.bot.closedTrades,q.symbol,signal.direction,now))return 'Same-side loss pause / 15 min after a stop or repeated losses in the past hour';
     const pending=confirmation(votes,signal,q);
     if(pending)return pending;
     const next=processCandidateForExecution(state.bot,{...c,id:signal.id,levels},risk,0,state.contract);

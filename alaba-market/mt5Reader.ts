@@ -4,7 +4,7 @@ import {sourceTime} from './src/engine/feedRouter';
 import type {SpotHistory} from './src/engine/spotHistory';
 
 export function localReader(history:SpotHistory,receive:(data:any)=>unknown,inUse:()=>boolean){
-  const status={depth:[] as number[][],demo:false,state:'Off',sourceTime:0,last:0,symbol:'',restarts:0,history:0};
+  const status={exness:false,observedAt:0,depth:[] as number[][],demo:false,state:'Off',sourceTime:0,last:0,symbol:'',restarts:0,history:0};
   if(process.env.MT5_READ_ONLY!=='1'||process.env.LOCAL_QA==='1'||process.env.HOST!=='127.0.0.1')return status;
   let previous=0,delay=5000;
   function start(){
@@ -29,9 +29,10 @@ export function localReader(history:SpotHistory,receive:(data:any)=>unknown,inUs
           if(r.symbol===status.symbol)status.history+=history.seedMT5(r.tf,r.bars,now,'MT5 Terminal ('+r.symbol+')');
           return;
         }
-        status.demo=r.demo===true;
+        status.demo=r.demo===true;status.exness=r.exness===true;
+        if(Number.isSafeInteger(r.ts)&&r.ts>0){status.observedAt=r.ts;status.symbol=r.symbol}
         const stamp=sourceTime(r.ts,now);
-        if(!stamp||r.ts<previous){status.state='Stale tick or clock skew';return}
+        if(!stamp||r.ts<previous){status.depth=[];status.state=r.ts>now+2000?'Clock skew':r.ts<previous?'Out-of-order tick':'Stale tick';return}
         if(previous===r.ts)return;
         const ok=receive({...r,status:'connected',service:'Local MT5 terminal',mode:'READ_ONLY',account_connected:true,
           tick_timestamp_utc:new Date(stamp).toISOString(),tick_age_seconds:(now-stamp)/1000});

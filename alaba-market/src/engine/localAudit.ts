@@ -23,6 +23,9 @@ export function localAudit(rows:Probe[]){
 
 // Stop an immediate retry in the same direction on the same feed after a loss.
 export function stopCooldown(trades:Position[],symbol:string,side:string,now:number){
- return trades.some(p=>p.symbol===symbol&&p.direction===side&&p.status==='CLOSED_SL'&&p.realizedPnL<0&&
-   p.closeTime!==undefined&&p.closeTime<=now&&now-p.closeTime<15*60000);
+ const closed=trades.filter(p=>p.symbol===symbol&&p.direction===side&&p.closeTime!==undefined&&p.closeTime<=now)
+   .sort((a,b)=>b.closeTime!-a.closeTime!);
+ if(closed.some(p=>p.status==="CLOSED_SL"&&p.realizedPnL<0&&now-p.closeTime!<15*60000))return true;
+ const recent=closed.slice(0,3).filter(p=>now-p.closeTime!<60*60000);
+ return recent.filter(p=>p.realizedPnL<0).length>=2&&recent.reduce((sum,p)=>sum+p.realizedPnL,0)<0;
 }

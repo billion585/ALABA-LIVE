@@ -2,7 +2,7 @@ import {Frame} from './GoldX';
 import React,{useEffect,useState} from 'react';
 import {Activity,Pause,Play,Radio,SlidersHorizontal,Orbit} from 'lucide-react';
 import type {MarketQuote,Candle,TradingViewQuote} from '../types/trading';
-import {available,venues} from '../engine/feedRouter';
+import {available,venues,goldPause} from '../engine/feedRouter';
 import {usable} from '../engine/evidence';
 
 type Props={quote:MarketQuote;bars:Candle[];books:Record<string,TradingViewQuote>;symbol:string;
@@ -12,6 +12,7 @@ type Props={quote:MarketQuote;bars:Candle[];books:Record<string,TradingViewQuote
 export function MarketDeck(p:Props){
   const [now,setNow]=useState(Date.now);
   const [scanner,setScanner]=useState('Checking');
+  const [health,update]=useState<{swissStatus?:string;terminal?:{exness:boolean;observedAt:number;state:string}}>();
   const [details,setDetails]=useState(false);
   const [span,setSpan]=useState(30);
   const [hover,setHover]=useState<number|null>(null);
@@ -22,8 +23,8 @@ export function MarketDeck(p:Props){
         const r=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(4000)])});
         if(!r.ok)throw Error();
         const health=await r.json();
-        setScanner(health.scannerStatus||'Pending');
-      }catch{if(!controller.signal.aborted)setScanner('Server unreachable')}
+        update(health);setScanner(health.scannerStatus||'Pending');
+      }catch{if(!controller.signal.aborted){update(undefined);setScanner('Server unreachable')}}
     };
     void poll();
     const status=setInterval(poll,12000),clock=setInterval(()=>setNow(Date.now()),1000);
@@ -46,9 +47,12 @@ export function MarketDeck(p:Props){
   const idx=hover===null?-1:Math.round(hover*(bars.length-1));
   const when=(t:number)=>new Date(t).toLocaleTimeString('en-GB',{timeZone:'Africa/Lagos',hour12:false});
   const money=(x:number)=>'$'+x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const terminal=health?.terminal;
+  const pause=terminal?.exness&&terminal.state==='Stale tick'?goldPause(time):'';
+  const missing=!p.automatic?p.symbol+' unavailable / enable Auto source to switch':fresh.length?'Reconnecting to a fresh source':pause||'No fresh spot quotes / retrying automatically';
   const reason=!p.live?'Simulation mode':!p.paper?'Paper mode required':!p.enabled?'Paper trading paused':
     !p.sync?'Auto-sync paused':p.active?'Managing existing exposure':p.checks!=='HEALTHY'?'Waiting for QA checks':
-    p.archive!=='Ready'?p.archive:!ok?'Waiting for a verified bid and ask':q.spread>p.limit?
+    p.archive!=='Ready'?p.archive:!ok?missing:q.spread>p.limit?
     'Spread '+money(q.spread)+' exceeds '+money(p.limit)+' limit':count<25?'Building a continuous 25-minute window':p.reason;
   return <section className="deck" aria-label="Market control">
     <div className="deck-row">
@@ -89,9 +93,13 @@ export function MarketDeck(p:Props){
       <button onClick={()=>setDetails(v=>!v)} aria-expanded={details}>Sources {fresh.length}/{venues.length} {details?'−':'+'}</button>
       <button onClick={p.onSettings}><SlidersHorizontal size={14}/>Settings</button>
     </div>
+    {p.live&&!ok&&<div className="deck-sub" data-testid="feed-diagnostics">
+      MT5 {terminal?.state??"Checking"} {terminal?.observedAt?" / last tick "+when(terminal.observedAt)+" WAT":""} / Swissquote {health?.swissStatus??"Checking"} / TradingView {scanner}
+      <div>Entries require fresh quotes. Automatic checks continue.</div>
+    </div>}
     {details&&<div className="venue-list">
       {venues.map(v=><button key={v} onClick={()=>p.onSource(v)} aria-pressed={p.symbol===v}>
-        {v}<small>{available(p.books[v],time)?money(p.books[v].price):v==='MT5:XAUUSD'?'Check bridge':v.startsWith('SWISS')?'No fresh book':scanner}</small>
+        {v}<small>{available(p.books[v],time)?money(p.books[v].price):v==='MT5:XAUUSD'?terminal?.state||'Checking':v.startsWith('SWISS')?health?.swissStatus||'Checking':scanner}</small>
       </button>)}
     </div>}
   </section>;

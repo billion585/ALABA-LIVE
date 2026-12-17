@@ -16,20 +16,32 @@ try{
   assert.equal((await fetch(base+'/api/gold-klines?symbol=UNSUPPORTED')).status,400);
   assert.equal((await fetch(base+'/api/tradingview/quote?symbol=UNSUPPORTED')).status,400);
   assert.equal((await fetch(base+'/api/mt5-bridge/status')).status,200);
+  const endpoint=base+'/api/paper/approvals';
+  const approval={engine:'DAEMON_PIPELINE',at:Date.now(),fingerprint:'qa-explicit-approval',symbol:'MT5:XAUUSD',provider:'test-only',direction:'BUY',entry:2400,stop:2398,tp1:2402,tp2:2404,limit:true};
+  for(const origin of ['https://invalid.example',base]){
+    const response=await fetch(endpoint,{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify(approval)});
+    assert.equal(response.status,origin===base?200:403);
+  }
+  assert.equal((await fetch(endpoint).then(r=>r.json()))[0].fingerprint,approval.fingerprint);
   assert.equal((await fetch(base+'/api/broker/execute',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,403);
   assert.equal((await fetch(base+'/assets/nonexistent-deployment.js')).status,404);
   assert.match((await fetch(base)).headers.get('cache-control'),/no-store/);
   assert.equal((await fetch(base+'/api/eye').then(r=>r.json())).checks,'Passed');
   console.log('HTTP and watchdog checks passed');
-  browser=await chromium.launch({channel:'msedge',headless:true});
+  browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-gpu','--renderer-process-limit=2']});
   const page=await browser.newPage({viewport:{width:1550,height:950}});
-  page.setDefaultTimeout(60000);
+  page.setDefaultTimeout(150000);
   page.setDefaultNavigationTimeout(120000);
-  let feed=false,position=null,loss=false; const errors=[];
+  let feed=false,position=null,loss=false,recover=false; const errors=[];
   page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
   await page.route('**/*',async route=>{
     const url=route.request().url();
     if(!url.startsWith(base+'/'))return route.abort();
+    if(recover&&url===base+'/api/paper'&&route.request().method()==='GET'){
+      const report=recover;
+      const q={symbol:'MT5:XAUUSD',provider:'MT5 Terminal (XAUUSDm)',timestamp:Date.now(),bid:2399.10,ask:2399.30,price:2399.20,spread:.2};
+      return route.fulfill({json:{...report,beat:Date.now(),books:{[q.symbol]:q}}});
+    }
     if(feed && (url.includes('multi-quotes')||url.includes('/quote?symbol=SWISSQUOTE'))){
       const q={symbol:'SWISSQUOTE:XAUUSD',provider:'Swissquote fixture',timestamp:Date.now(),bid:2400.1,ask:2400.6,price:2400.35,spread:.5};
       return route.fulfill({json:url.includes('multi-quotes')?{[q.symbol]:q}:q});
@@ -62,6 +74,7 @@ try{
   await chart.getByText('Restore').click();
   await page.locator('.gx-cards button').last().click();
   console.log('GOLDX chart controls passed');
+  await page.getByTestId('approval-live').getByText(/qa-explicit-approval/).waitFor();
   const desk=page.getByTestId('paper-server');
   await desk.getByText(/^Shadow lab/).click();
   await desk.getByText(/Download sampled quote paths/).waitFor();
@@ -111,7 +124,12 @@ try{
   await page.locator('.paper-switch').filter({hasText:/Start/i}).waitFor();
   await page.locator('.paper-switch').click();
   await desk.getByRole('button',{name:'Pause server entries'}).waitFor();
-  feed=true;
+  await page.getByTestId('feed-diagnostics').waitFor();
+  recover=await fetch(base+'/api/paper').then(r=>r.json());
+  await page.getByTestId('spot-price').filter({hasText:'2,399.20'}).waitFor({timeout:35000}).catch(async e=>{console.log('Feed recovery',(await page.locator('body').innerText({timeout:5000})).slice(0,700),errors);throw e});
+  assert.equal(await page.getByTestId('feed-diagnostics').count(),0);
+  console.log('Recovered direct MT5 quote without scanner, socket or reload');
+  recover=false;feed=true;
   await page.reload({waitUntil:'domcontentloaded'});
   await page.getByTestId('spot-price').filter({hasText:'2,400.35'}).waitFor({timeout:60000});
   assert.match(await page.locator('body').innerText(),/exceeds/i);
@@ -141,7 +159,7 @@ try{
   loss=true;
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('goldx.alerts.v1')||'[]').some(x=>x.eventType==='SL_HIT'&&x.body.includes('paper-loss')));
   await page.reload({waitUntil:'domcontentloaded'});
-  await page.getByTestId('paper-server').getByText(/BE reached/).waitFor();
+  await page.getByTestId('paper-server').getByText(/BE reached/).waitFor().catch(async e=>{console.log('Reload state',errors,(await page.locator('body').innerText()).slice(0,700));throw e});
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('goldx.alerts.v1')).filter(x=>x.eventType==='SL_HIT'&&x.body.includes('paper-loss')).length),1);
   console.log('Stop-loss alert survived reload without duplication');
   await page.unrouteAll({behavior:'wait'});

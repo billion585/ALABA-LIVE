@@ -102,7 +102,7 @@ export const TradingViewSyncBar: React.FC<TradingViewSyncBarProps> = ({
               <span className="text-base font-bold text-amber-400">
                 ${currentQuote.price.toFixed(2)}
               </span>
-              <span
+              {Number.isFinite(currentQuote.changePercent) && currentQuote.symbol!=="MT5:XAUUSD" && <span
                 className={`inline-flex items-center text-[11px] font-semibold ${
                   isPositive ? 'text-emerald-400' : 'text-rose-400'
                 }`}
@@ -114,7 +114,7 @@ export const TradingViewSyncBar: React.FC<TradingViewSyncBarProps> = ({
                 )}
                 {isPositive ? '+' : ''}
                 {currentQuote.changePercent.toFixed(2)}%
-              </span>
+              </span>}
               <span className="hidden md:inline-flex items-center gap-1.5 text-slate-400 text-[11px]">
                 <span aria-hidden="true">·</span>
                 <span>B ${currentQuote.bid.toFixed(2)}</span>

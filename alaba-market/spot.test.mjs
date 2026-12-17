@@ -409,3 +409,55 @@ test('shadow tracking keeps the original feed when the best quote switches',()=>
  lab.observe({...q,provider:'different'},[],'',.1,now,[q]);assert.equal(p.path.length,2);
  lab.observe(null,[],'',.1,now+6000,[]);assert.equal(p.gap,true);
 });
+
+import {approvalJournal} from './approvalJournal.ts';
+import {primaryAudit} from './openaiAudit.ts';
+import {makeWatch,advanceWatch} from './src/engine/approvalWatch.ts';
+const plan={at:now,entry:2000.2,stop:1998,tp1:2002,tp2:2004,tp3:2006,engine:'DECISION_ENGINE',fingerprint:'test',symbol:q.symbol,provider:q.provider,direction:'BUY',limit:false};
+test('approved plans stay separate from trades, survive quote switches and follow bid to exit',()=>{
+ const t=Date.now()-1000,j=approvalJournal(''),p={...plan,at:t};
+ assert.ok(j.record(p));assert.equal(j.record(p),j.record(p));assert.equal(j.all().length,1);
+ j.mark([{...q,provider:'wrong',timestamp:t}],t);assert.equal(j.all()[0].stage,'Pending');
+ j.mark([{...q,timestamp:t}],t);assert.equal(j.all()[0].stage,'Tracking');
+ j.mark([{...q,timestamp:t+100,bid:2002,ask:2002.2,mid:2002.1}],t+100);assert.ok(j.all()[0].result.tp1Hit);
+ j.mark([{...q,timestamp:t+200,bid:2006,ask:2006.2,mid:2006.1}],t+200);
+ assert.equal(j.all()[0].stage,'Closed');assert.equal(j.all()[0].result.status,'HIT_TP3');
+ assert.equal(j.report().rows[0].result.path,undefined);
+});
+test('sell exits on ask, a missed limit expires without a fabricated fill',()=>{
+ const t=Date.now()-1000;
+ const s=makeWatch({...plan,at:t,entry:2000,stop:2002,direction:'SELL',tp1:1998,tp2:1996,tp3:1994},t);
+ advanceWatch(s,{...q,timestamp:t},t);advanceWatch(s,{...q,timestamp:t+1,bid:2001.9,ask:2002.1,mid:2002},t+1);
+ assert.equal(s.stage,'Closed');assert.equal(s.result.exitPrice,2002.1);assert.ok(s.result.realizedR<0);
+ const w=makeWatch({...plan,at:t,limit:true,entry:2000.1},t);advanceWatch(w,{...q,timestamp:t},t);
+ assert.equal(w.stage,'Pending');advanceWatch(w,null,t+60001);assert.equal(w.stage,'Expired');assert.equal(w.result,undefined);
+});
+test('thin historical edges and repeated losses are blocked',()=>{
+ assert.ok(!fit(rows.map(r=>({...r,realizedR:.15})),signal).allowed);
+ const p={symbol:q.symbol,direction:'BUY',status:'CLOSED_SL',realizedPnL:-4};
+ const losses=[20,30].map(m=>({...p,closeTime:now-m*60000}));
+ assert.ok(stopCooldown(losses,q.symbol,'BUY',now));assert.ok(!stopCooldown(losses,q.symbol,'SELL',now));
+ assert.ok(!stopCooldown(losses,q.symbol,'BUY',now+3600000));
+});
+test('missing preferred cloud key falls through to configured Ollama and focus is restricted to known gates',async()=>{
+ assert.equal(primaryAudit({AUDIT_PROVIDER:'openai',OLLAMA_MODEL:'small'}).provider,'ollama');
+ const call=focus=>explain(JSON.stringify({failed:['spread']}),'ollama','small','',async()=>Response.json({done:true,message:{content:JSON.stringify({focus})}}));
+ assert.equal(await call('spread'),'Review focus / spread');assert.equal(await call('invented'),null);
+});
+
+import {currentBooks,goldPause} from './src/engine/feedRouter.ts';
+test('direct MT5 recovery survives a stalled scanner but never revives expired ticks',()=>{
+ const mt={...q,symbol:'MT5:XAUUSD',price:q.mid,provider:'MT5 Terminal'};
+ assert.equal(currentBooks({},mt,now)[mt.symbol].timestamp,now);
+ assert.deepEqual(currentBooks({[mt.symbol]:mt},null,now),{});
+ assert.deepEqual(currentBooks({},mt,now+5001),{});
+ assert.deepEqual(currentBooks({},{...mt,ask:mt.bid},now),{});
+ const peer={...mt,symbol:'FOREXCOM:XAUUSD'},other={...mt,symbol:'SWISSQUOTE:XAUUSD'};
+ assert.equal(currentBooks({[peer.symbol]:peer,[other.symbol]:other},{...mt,bid:2050,ask:2050.2,price:2050.1},now)[mt.symbol],undefined);
+});
+test('Exness regular gold break hint follows New York DST with Lagos display',()=>{
+ assert.match(goldPause(Date.parse('2026-12-17T22:20:00Z')),/00:02 WAT/);
+ assert.equal(goldPause(Date.parse('2026-12-17T23:02:00Z')),'');
+ assert.match(goldPause(Date.parse('2026-07-16T21:10:00Z')),/23:02 WAT/);
+ assert.match(goldPause(Date.parse('2026-12-19T12:00:00Z')),/weekend/);
+});

@@ -1,3 +1,4 @@
+import {LiveApprovals} from './LiveApprovals';
 import {AlertHistory} from './AlertHistory';
 import React from 'react';
 import type {Report} from './PaperDesk';
@@ -11,6 +12,7 @@ export function PaperOutcomes({paper,offline,history}:{paper:Report|null;offline
     <p className="text-teal-300">{offline||!paper?'Server unavailable · last known positions':paper.reason}</p>
     <p>{paper?.positions.length??0} open · {paper?.total??0} closed · {paper?.wins??0} profitable · Closed P&amp;L {paper?money(paper.net):'—'}</p>
     <AlertHistory/>
+    <LiveApprovals history data={paper?.approvals} offline={offline}/>
     {!fills.length&&<p>No server paper fills recorded. Check Setup research for signals that did not become orders.</p>}
     {fills.map(p=><article key={p.id} className="rounded-xl bg-slate-900 border border-slate-700 p-3 space-y-1">
       <div className="flex flex-wrap gap-3 justify-between"><strong>{p.direction} {p.symbol} · {p.closeReason||p.status}</strong>

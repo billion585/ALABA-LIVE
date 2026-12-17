@@ -34,7 +34,7 @@ try:
             sys.exit(1)
         levels=mt.market_book_get(symbol) if book else ()
         depth=[[v.type,v.price,v.volume_dbl] for v in (levels or ()) if v.type in (mt.BOOK_TYPE_BUY,mt.BOOK_TYPE_SELL)]
-        emit(depth=depth[:100],demo=account.trade_mode==mt.ACCOUNT_TRADE_MODE_DEMO,symbol=symbol,bid=tick.bid,ask=tick.ask,ts=tick.time_msc,digits=info.digits)
+        emit(exness='exness' in (account.company or '').lower(),depth=depth[:100],demo=account.trade_mode==mt.ACCOUNT_TRADE_MODE_DEMO,symbol=symbol,bid=tick.bid,ask=tick.ask,ts=tick.time_msc,digits=info.digits)
         if time.monotonic()>=refresh_at and -2000<=time.time()*1000-tick.time_msc<=5000:
             complete=True
             for tf,period in [('1m',mt.TIMEFRAME_M1),('5m',mt.TIMEFRAME_M5),('15m',mt.TIMEFRAME_M15),('1h',mt.TIMEFRAME_H1)]:

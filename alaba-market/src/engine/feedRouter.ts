@@ -25,3 +25,29 @@ export function coherentBook(symbol:string,close:number,bid:number,ask:number,no
   const fresh=anchors.filter(a=>a&&['MT5:XAUUSD','SWISSQUOTE:XAUUSD'].includes(a.symbol)&&a.timestamp<=now&&now-a.timestamp<=2000&&a.ask>a.bid&&a.bid>500&&a.price>=a.bid&&a.price<=a.ask);
   return fresh.length>0&&fresh.every(a=>Math.abs(a!.price-mid)<=.5);
 }
+
+// Local ticks arrive independently of the HTTP scanner. Preserve source timestamps.
+export function currentBooks(cached:Record<string,TradingViewQuote>,terminal:TradingViewQuote|null,now:number){
+  const fresh:Record<string,TradingViewQuote>={};
+  for(const [symbol,q] of Object.entries(cached))if(symbol===q.symbol&&symbol!=="MT5:XAUUSD"&&available(q,now))fresh[symbol]=q;
+  if(terminal?.symbol==="MT5:XAUUSD"&&available(terminal,now))fresh[terminal.symbol]=terminal;
+  const prices=Object.values(fresh).map(q=>q.price).sort((a,b)=>a-b);
+  if(prices.length>=3){
+    const median=prices[Math.floor(prices.length/2)];
+    for(const [symbol,q] of Object.entries(fresh))if(Math.abs(q.price-median)>10)delete fresh[symbol];
+  }
+  return fresh;
+}
+
+// Exness XAU regular session, New York time. Display hint only, never authorizes an entry.
+const ny=new Intl.DateTimeFormat("en-GB",{timeZone:"America/New_York",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+export function goldPause(now:number){
+  const parts=Object.fromEntries(ny.formatToParts(now).map(p=>[p.type,p.value]));
+  const minute=Number(parts.hour)*60+Number(parts.minute);
+  if(parts.weekday==="Sat"||parts.weekday==="Fri"&&minute>=1018||parts.weekday==="Sun"&&minute<1085)return "Exness gold / usual weekend break";
+  if(["Mon","Tue","Wed","Thu"].includes(parts.weekday)&&minute>=1018&&minute<1082){
+    const reopen=now-now%60000+(1082-minute)*60000;
+    return "Exness gold / daily break or close-only. Normal trading expected "+new Date(reopen).toLocaleTimeString("en-GB",{timeZone:"Africa/Lagos",hour:"2-digit",minute:"2-digit"})+" WAT";
+  }
+  return "";
+}

@@ -1,3 +1,5 @@
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -9,6 +11,20 @@ const available=net.createServer();
 available.listen(port,host);
 await once(available,'listening');
 await new Promise(resolve=>available.close(resolve));
+// Start only the local CPU runtime installed for GOLDX. Do not replace a running service.
+async function startLocalAI(){
+  const home=process.env.LOCALAPPDATA;
+  if(!home||process.platform!=='win32'||process.env.LOCAL_QA==='1')return;
+  const exe=join(home,'GOLDX','ollama-0.40.23','ollama.exe');
+  if(!existsSync(exe))return;
+  try{await fetch('http://127.0.0.1:11434/api/version',{signal:AbortSignal.timeout(5000)});return}catch{}
+  const service=spawn(exe,['serve'],{windowsHide:true,stdio:'ignore',env:{
+    SystemRoot:process.env.SystemRoot,PATH:process.env.PATH,TEMP:process.env.TEMP,TMP:process.env.TMP,USERPROFILE:process.env.USERPROFILE,LOCALAPPDATA:home,
+    OLLAMA_HOST:'127.0.0.1:11434',OLLAMA_NO_CLOUD:'1',OLLAMA_MODELS:join(home,'GOLDX','models'),
+    OLLAMA_NUM_PARALLEL:'1',OLLAMA_MAX_LOADED_MODELS:'1',OLLAMA_CONTEXT_LENGTH:'1024',OLLAMA_KEEP_ALIVE:'20s'}});
+  service.on('error',()=>console.warn('Ollama could not start'));service.unref();
+}
+void startLocalAI();
 let child,stopping=false;
 function stop(){stopping=true;child?.kill()}
 process.once('SIGTERM',stop);process.once('SIGINT',stop);

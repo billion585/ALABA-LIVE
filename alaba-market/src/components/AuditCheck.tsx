@@ -4,7 +4,7 @@ export function AuditCheck(){
  async function verify(){
    setBusy(true);
    try{
-     const r=await fetch('/api/paper/ai-check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(35000)});
+     const r=await fetch('/api/paper/ai-check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(95000)});
      if(!r.ok){show(r.status===429?'Wait a minute between checks.':'Provider check unavailable');return}
      const states=await r.json();
      show(Object.entries(states).map(([id,state])=>id+' / '+state).join(' · '));

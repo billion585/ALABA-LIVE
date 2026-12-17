@@ -18,4 +18,14 @@ Set credentials only in the server .env. Use OPENAI_API_KEY and OPENAI_MODEL, GR
 
 ## Release checks
 
+### Local audit and paper observations
+
+On this Windows installation, GOLDX uses the CPU build of Ollama in `%LOCALAPPDATA%\GOLDX\ollama-0.40.23` and the model store in `%LOCALAPPDATA%\GOLDX\models`. The supervisor starts the local service on loopback when needed. The binaries, model weights and local settings are outside Git. The ignored `.env` selects `AUDIT_PROVIDER=auto` and `OLLAMA_MODEL=smollm2:135m`. After changing provider settings, restart the server when the paper account is flat. Use **Check AI connections** to verify provider responses. The local model can select a recorded audit failure for review. Its response cannot approve a setup, change prices or place an order.
+
+The approval journal in **Outcomes** tracks observed engine plans separately from the simulated account. Browser approvals are queued locally and retried when the server reconnects. Server monitoring needs a matching provider, symbol and fresh two-sided book. A missed entry expires after 60 seconds. A stop or TP1 crossing before entry invalidates the observation. Gaps remain marked incomplete. The app labels projected TP3 levels when the engine supplied only two targets. Use **Download full journal** to review all saved entries including earlier exits. The live panel summarizes open plans and the latest completed observation.
+
+The paper selector now retests the chronological holdout with one extra spread of execution cost. It rejects late entries after breakeven or TP1, stop-risk increases over 15%, or entry drift beyond 20% of the original TP1 distance. A loss pause applies when at least two of the last three same-direction closes on the symbol occurred at a loss within an hour and the recent net result is negative. These are conservative filters pending forward validation. Keep observed approvals, paper fills and shadow simulations separate when calculating results.
+
+### Verification commands
+
 Run npm run lint, npm test, npm run build, and npm run test:browser. The browser test uses Edge and an isolated QA server. Check /api/eye and /api/paper for live status separately. Before considering demo order routing, add broker-side account checks, a duplicate-order guard and ticket reconciliation with the broker ledger.

@@ -1,3 +1,4 @@
+import {LiveApprovals,type ApprovalReport} from './LiveApprovals';
 import {AuditCheck} from './AuditCheck';
 import React,{useEffect,useState} from 'react';
 import type {MarketQuote,Position,AccountRiskConfig} from '../types/trading';
@@ -5,7 +6,7 @@ import {usable} from '../engine/evidence';
 
 type Lab={issue:string;gaps:number;groups:ReturnType<typeof import('../engine/shadowLab').compareLab>;
   latest:null|{pattern:string;reason:string;start:number;side:number;points:number;gap?:boolean;result?:number}};
-export type Report={evaluated?:boolean;learning?:ReturnType<typeof import("../engine/localAudit").localAudit>;signals?:import("../types/trading").SetupOutcomeRecord[];lab?:Lab;audit?:{provider:string;model:string;configured:boolean};observation?:string;contract:import('../types/trading').InstrumentSpecs;closedTrades:Position[];dailyRealizedPnL:number;executionLogs:string[];votes:Record<string,string>;forward?:{n:number;lower:number|null;days:number;expectancy:number|null;profitFactor:number|null;drawdown:number;drift:boolean};enabled:boolean;positions:Position[];latest:Position[];beat:number;quote:MarketQuote|null;reason:string;
+export type Report={books?:Record<string,import("../types/trading").TradingViewQuote>;approvals?:ApprovalReport;evaluated?:boolean;learning?:ReturnType<typeof import("../engine/localAudit").localAudit>;signals?:import("../types/trading").SetupOutcomeRecord[];lab?:Lab;audit?:{provider:string;model:string;configured:boolean};observation?:string;contract:import('../types/trading').InstrumentSpecs;closedTrades:Position[];dailyRealizedPnL:number;executionLogs:string[];votes:Record<string,string>;forward?:{n:number;lower:number|null;days:number;expectancy:number|null;profitFactor:number|null;drawdown:number;drift:boolean};enabled:boolean;positions:Position[];latest:Position[];beat:number;quote:MarketQuote|null;reason:string;
   minutes:number;risk:AccountRiskConfig;entries:number;samples:number;tracking:number;balance:number;equity:number;
   total:number;wins:number;net:number;revision:number};
 const usd=(v:number)=>'$'+v.toFixed(2);
@@ -67,6 +68,7 @@ export function PaperDesk({paper}:{paper:ReturnType<typeof usePaper>}){
     <p className="mt-2">{offline?'Updates interrupted':d.reason} · {d.quote&&usable(d.quote)?d.quote.symbol+' '+usd(d.quote.mid):'No fresh book'} · {d.minutes} closed M1 · {d.tracking} shadow setups · {d.samples} complete samples</p>
     {!offline&&d.quote&&usable(d.quote)&&d.observation&&<p className="text-xs text-slate-400">M1 research only / {d.observation} / No execution authority</p>}
     <AuditCheck/>
+    <LiveApprovals data={d.approvals} offline={offline}/>
     {d.learning&&<p className="mt-2 text-cyan-200">Local pattern audit ? {d.learning.state} ? {d.learning.samples} comparable observations {"meanR" in d.learning&&(" / "+d.learning.count+" nearest, mean "+d.learning.meanR.toFixed(2)+"R, losses "+d.learning.losses)} ? research only</p>}
     {d.forward&&<details className="mt-2"><summary className="text-teal-300 cursor-pointer">Forward evidence / {d.forward.n} closed paper trades across {d.forward.days} UTC days</summary>
     <p className="mt-2">Mean per trade {d.forward.expectancy===null?'--':usd(d.forward.expectancy)} / Profit factor {d.forward.profitFactor?.toFixed(2)??'--'} / Closed-trade drawdown {usd(d.forward.drawdown)} / Wilson 95% lower win-rate bound {d.forward.lower===null?'--':(100*d.forward.lower).toFixed(1)+'%'}</p>

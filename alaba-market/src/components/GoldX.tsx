@@ -31,7 +31,7 @@ export function Command({data:d,offline,go,outcomes,armed,enable,local,previews,
  <div className="gx-line"><strong>ENGINE GRID</strong><span>{offline?'Offline':d?.quote?.symbol||'Waiting for data'} · PAPER</span>
  <button onClick={enable} aria-pressed={armed}>{armed?'Mute alerts':'Enable alerts'}</button></div>
  <div className="gx-cards">{engines.map(([id,label,tab],i)=>{
- const card=gridState(id,{local,previews,symbol,offline,signals:d?.signals,positions:d?.positions,closedTrades:d?.closedTrades,
+ const card=gridState(id,{local,previews,symbol,offline,signals:[...(d?.signals??[]),...(d?.approvals?.rows??[]).flatMap(w=>w.result?[w.result]:[])],positions:d?.positions,closedTrades:d?.closedTrades,
    votes:d?.votes,evaluated:!!d?.evaluated,serverSymbol:d?.quote?.symbol});
  return <button key={id} data-engine={id} data-active={card.active} onClick={()=>{go(tab);requestAnimationFrame(()=>document.querySelector('main')?.scrollIntoView())}}>
  <small>0{i+1} / {label}</small><b>{card.status}</b><span>{card.detail}</span><span>{card.server}</span></button>})}</div>

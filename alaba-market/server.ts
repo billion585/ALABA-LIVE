@@ -3,9 +3,9 @@ import {watch} from './godsEye';
 import {localReader} from './mt5Reader';
 import {snapshot} from './src/engine/auditSnapshot';
 import {usable} from './src/engine/evidence';
-import {configuredCommentary,auditConfig} from './openaiAudit';
+import {configuredCommentary,primaryAudit} from './openaiAudit';
 import {installPaper} from './paperService';
-import {sourceTime,coherentBook} from './src/engine/feedRouter';
+import {sourceTime,coherentBook,currentBooks} from './src/engine/feedRouter';
 import {readFileSync,existsSync} from 'node:fs';
 import {writeFile,rename} from 'node:fs/promises';
 import {brokerCheck} from './src/engine/exposure';
@@ -88,8 +88,8 @@ app.use(express.json({ limit: '1mb' }));
 // Health check endpoint (responds immediately on boot)
 app.get('/api/health', (_req, res) => {
   const clock=Date.now();
-  const fresh=Object.values(multiQuotesCache?.data??{}).filter(q=>q.timestamp<=clock&&clock-q.timestamp<=5000).length;
-  res.json({ ok: true, geminiConfigured:!!ai,archiveHealth,scannerStatus,swissStatus,scannerRetryAt,freshSpotFeeds:fresh, marketReady:fresh>=2, port: PORT, env: isProd ? 'production' : 'development', timestamp: Date.now() });
+  const fresh=Object.keys(liveBooks()).length;
+  res.set('Cache-Control','no-store').json({ ok: true, terminal:{exness:localMT5.exness,observedAt:localMT5.observedAt,state:localMT5.state},geminiConfigured:!!ai,archiveHealth,scannerStatus,swissStatus,scannerRetryAt,freshSpotFeeds:fresh, marketReady:fresh>=2, port: PORT, env: isProd ? 'production' : 'development', timestamp: Date.now() });
 });
 
 // Initialize Gemini Server Clients per gemini-api & gemini-interactions-api skills
@@ -197,13 +197,10 @@ const MAX_MULTI_QUOTE_AGE_MS = 5000;
 
 async function fetchSwissquoteSpotXauUsd(): Promise<CachedQuote | null> {
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
     const r = await fetch('https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD', {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GOLDXGoldQuant/2.0)' },
-      signal: controller.signal,
+      signal: AbortSignal.timeout(2500),
     });
-    clearTimeout(timer);
     if (!r.ok) return null;
     const payload = await r.json();
     if (!Array.isArray(payload) || payload.length === 0) return null;
@@ -350,7 +347,7 @@ app.post('/api/gemini/analyze', async (req, res) => {
 
     const fallbackReport=snapshot(candidate);
     if(!usable(candidate.quoteSnapshot))return res.json({...fallbackReport,model:'LOCAL',geminiStatus:'UNAVAILABLE'});
-    const {provider,model,configured}=auditConfig();
+    const {provider,model,configured}=primaryAudit();
     if(provider!=='local'||process.env.AUDIT_PROVIDER){
       const local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress||'')&&
         req.headers.origin==='http://'+req.headers.host&&['localhost:'+PORT,'127.0.0.1:'+PORT].includes(req.headers.host!);
@@ -1555,10 +1552,11 @@ let economicCalendarCache: CalendarCache | null = null;
 const CALENDAR_CACHE_TTL_MS = 15 * 60 * 1000;
 const GOLD_CATALYST_REGEX = /(cpi|nfp|non-farm|fomc|powell|fed |ppi|pce|gdp|retail sales|unemployment|jobless|ism|jolts|interest rate|federal funds|treasury)/i;
 
-const healthy=watch(app,()=>({feeds:Object.values(multiQuotesCache?.data??{}).filter(q=>Date.now()>=q.timestamp&&Date.now()-q.timestamp<=5000).length,
+function liveBooks(){return currentBooks(multiQuotesCache?.data??{},mt5BridgeLatestQuote,Date.now())}
+const healthy=watch(app,()=>({feeds:Object.keys(liveBooks()).length,
   archive:archiveHealth,reader:localMT5}),process.env.LOCAL_QA==='1');
 if(process.env.HOST==='127.0.0.1'){
-  installPaper(app,history,()=>multiQuotesCache?.data??{},()=>economicCalendarCache,PORT,process.env.LOCAL_QA==='1'?'':path.join(__dirname,'.paper-'+PORT+'.json'),healthy);
+  installPaper(app,history,liveBooks,()=>economicCalendarCache,PORT,process.env.LOCAL_QA==='1'?'':path.join(__dirname,'.paper-'+PORT+'.json'),healthy);
 }
 app.get('/api/economic-calendar', async (_req, res) => {
   const now = Date.now();

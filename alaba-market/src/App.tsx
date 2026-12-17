@@ -1,3 +1,4 @@
+import {queueApproval,flushApprovals} from './services/approvalQueue';
 import {ledgerAlerts} from './services/ledgerAlerts';
 import {getAudioContext} from './services/alertService';
 import {Command,Frame} from './components/GoldX';
@@ -596,9 +597,28 @@ export default function App() {
     setConfirmedSetup(null);setActiveAuraTrade(null);setAiReport(null);
     setSpreadSamples([]);
     setTvSymbol(newSymbol);
-    if(newSymbol==='MT5:XAUUSD' && mt5BridgeStatusRef.current?.connectionStatus!=='CONNECTED')setIsMt5ModalOpen(true);
+    if(!automatic && newSymbol==='MT5:XAUUSD' && mt5BridgeStatusRef.current?.connectionStatus!=='CONNECTED')setIsMt5ModalOpen(true);
     setSyncState(prev=>({...prev,liveQuote:null,activeSymbol:newSymbol,syncStatus:'SYNCING'}));
   },[globalOpenPositionsCount]);
+
+  useEffect(()=>{
+    // The independent paper heartbeat still carries validated books when the socket
+    // misses an update or candle hydration is stalled. Never synthesize a new time.
+    if(!account?.books||paper.offline||!syncState.isAutoSyncEnabled||marketState.feedMode!=='LIVE_GOLD_STREAM')return;
+    const now=Date.now(),books=account.books;
+    const current=marketStateRef.current.quote;
+    if(current.symbol===tvSymbol&&usable(current,now)&&(!books[tvSymbol]||current.timestamp>=books[tvSymbol].timestamp))return;
+    const next=pickVenue(tvSymbol,books,now,!autoSource||globalOpenPositionsCount>0);
+    if(next!==tvSymbol){handleSymbolChange(next,true);return}
+    const book=books[tvSymbol];
+    if(!book||book.symbol!==tvSymbol||!available(book,now))return;
+    setSyncState(prev=>({...prev,allQuotes:pruneStaleQuotes({...prev.allQuotes,...books},5000),liveQuote:book,lastSyncTime:now,syncStatus:'SYNCED'}));
+    setMarketState(prev=>{
+      if(tvSymbolRef.current!==tvSymbol||prev.feedMode!=='LIVE_GOLD_STREAM'||(prev.quote.symbol===tvSymbol&&usable(prev.quote)&&prev.quote.timestamp>=book.timestamp))return prev;
+      return {...prev,quote:{...prev.quote,...book,mid:book.price,receivedAt:now,ageMs:now-book.timestamp,isStale:false,
+        tickCount:prev.quote.tickCount+1,sourceType:'REST_POLL',dataState:'LIVE_VERIFIED',validationStatus:'LIVE_VERIFIED'}};
+    });
+  },[account?.books,paper.offline,autoSource,syncState.isAutoSyncEnabled,marketState.feedMode,globalOpenPositionsCount,tvSymbol,handleSymbolChange]);
 
   useEffect(()=>{
     if(!autoSource||!syncState.isAutoSyncEnabled||marketState.feedMode!=='LIVE_GOLD_STREAM'||globalOpenPositionsCount>0)return;
@@ -1365,7 +1385,10 @@ export default function App() {
   useEffect(()=>{
     if(archiveState==='Loading')return;
     const live=paper.offline?null:account;
-    const events=ledgerAlerts(outcomeRecords,live?.signals??[],[...(live?.positions??[]),...(live?.closedTrades??[])]);
+    const serverSignals=live?.signals??[];
+    const watches=(live?.approvals?.rows??[]).flatMap(w=>w.result?[w.result]:[])
+      .filter(w=>![...outcomeRecords,...serverSignals].some(r=>r.engineSource===w.engineSource&&r.provider===w.provider&&r.direction===w.direction&&Math.abs(r.generatedAt-w.generatedAt)<60000));
+    const events=ledgerAlerts([...outcomeRecords,...watches],serverSignals,[...(live?.positions??[]),...(live?.closedTrades??[])]);
     const seen=notified.current;
     if(!seen.size)try{for(const key of JSON.parse(localStorage.getItem('goldx.seen.v1')||'[]'))seen.add(key)}catch{}
     const existing=new Set(seen);let dirty=false;
@@ -1398,12 +1421,17 @@ export default function App() {
     if(archiveState==='Ready')persist(outcomeRecords).catch(()=>setArchiveState('Archive write failed'));
   },[outcomeRecords,archiveState]);
 
+  useEffect(()=>{void flushApprovals();const id=setInterval(flushApprovals,10000);return()=>clearInterval(id)},[]);
+  function captureApproval(input:Parameters<typeof registerGeneratedSetup>[1]){
+    if(marketState.feedMode!=="LIVE_GOLD_STREAM")return;
+    queueApproval(input);
+    setOutcomeRecords(prev=>registerGeneratedSetup(prev,input).records);
+  }
   // Auto-Register Generated Setups into the Setup Outcome Ledger across all five research engines
   useEffect(() => {
     const bp = m1DualAnalysis?.activeSetup;
     if (!marketState.isLiveHydrated || !bp || bp.readiness !== 'TRIGGERED_LIVE') return;
-    setOutcomeRecords((prev) => {
-      const { records } = registerGeneratedSetup(prev, {
+    captureApproval({
         quote: marketState.quote, regimeAtSignal: candidate.regime,
         review: {bars:marketState.m1Candles,maxSpread:riskConfig.maxAllowedSpreadUSD,
           live:marketState.feedMode==='LIVE_GOLD_STREAM' && !effectiveMacroBlackout &&
@@ -1426,12 +1454,10 @@ export default function App() {
         tp2Price: bp.tp2Price,
         tp3Price: bp.tp3Price,
         plannedNetRR: bp.netRR,
-      });
-      return records;
     });
   }, [
     marketState.isLiveHydrated,
-    marketState.quote.spread,
+    marketState.quote.spread,marketState.quote.timestamp,
     m1DualAnalysis?.activeSetup?.setupKey,
     m1DualAnalysis?.activeSetup?.readiness,
     m1DualAnalysis?.m1Trend,
@@ -1443,17 +1469,10 @@ export default function App() {
       return;
     }
     const riskPts = Math.max(0.5, Math.abs(card.verified_entry - card.structural_stop_loss));
-    // Only log AURA limit setups into Outcome Ledger once live spot actually touches execution fill proximity
-    const liveFillPx = card.action === 'BUY' ? marketState.quote.ask : marketState.quote.bid;
-    const fillDist = Math.abs(liveFillPx - card.verified_entry);
-    if (!Number.isFinite(liveFillPx) || liveFillPx <= 500 || fillDist > Math.max(0.65, riskPts * 0.25)) {
-      return;
-    }
     const rewardPts = Math.abs(card.scalp_take_profit_1 - card.verified_entry);
     const rr = Number((rewardPts / riskPts).toFixed(2));
     const auraConviction = auraData.momentum_zones?.conviction_score ?? 0;
-    setOutcomeRecords((prev) => {
-      const { records } = registerGeneratedSetup(prev, {
+    captureApproval({
         quote: marketState.quote, regimeAtSignal: candidate.regime,
         review: {bars:marketState.m1Candles,maxSpread:riskConfig.maxAllowedSpreadUSD,
           live:marketState.feedMode==='LIVE_GOLD_STREAM' && !effectiveMacroBlackout &&
@@ -1474,8 +1493,6 @@ export default function App() {
         tp1Price: card.scalp_take_profit_1,
         tp2Price: card.runner_take_profit_2,
         plannedNetRR: rr,
-      });
-      return records;
     });
   }, [auraData, marketState.isLiveHydrated, marketState.quote.ask, marketState.quote.bid, marketState.quote.spread]);
 
@@ -1488,8 +1505,7 @@ export default function App() {
     ) {
       return;
     }
-    setOutcomeRecords((prev) => {
-      const { records } = registerGeneratedSetup(prev, {
+    captureApproval({
         quote: marketState.quote, regimeAtSignal: candidate.regime,
         review: {bars:marketState.m1Candles,maxSpread:riskConfig.maxAllowedSpreadUSD,
           live:marketState.feedMode==='LIVE_GOLD_STREAM' && !effectiveMacroBlackout &&
@@ -1511,18 +1527,15 @@ export default function App() {
         tp2Price: confirmedSetup.tp2Price,
         tp3Price: confirmedSetup.tp3Price,
         plannedNetRR: confirmedSetup.netRR,
-      });
-      return records;
     });
-  }, [confirmedSetup, marketState.isLiveHydrated, marketState.quote.spread, candidate.regime]);
+  }, [confirmedSetup, marketState.isLiveHydrated, marketState.quote.timestamp, marketState.quote.spread, candidate.regime]);
 
   useEffect(() => {
     const p = neonEngineState.verifiedProposal;
     if (!marketState.isLiveHydrated || !p || neonEngineState.currentVerdict !== 'READY_FOR_EXECUTION') return;
     const isBuy = p.direction === 'BUY';
     const riskPts = Math.max(0.5, Math.abs(p.entryPrice - p.stopLossPrice));
-    setOutcomeRecords((prev) => {
-      const { records } = registerGeneratedSetup(prev, {
+    captureApproval({
         quote: marketState.quote, regimeAtSignal: candidate.regime,
         review: {bars:marketState.m1Candles,maxSpread:riskConfig.maxAllowedSpreadUSD,
           live:marketState.feedMode==='LIVE_GOLD_STREAM' && !effectiveMacroBlackout &&
@@ -1544,15 +1557,13 @@ export default function App() {
         tp2Price: p.tpMaxPrice,
         tp3Price: roundToTick(isBuy ? p.tpMaxPrice + riskPts : p.tpMaxPrice - riskPts),
         plannedNetRR: Number((Math.abs(p.tpMinPrice - p.entryPrice) / riskPts).toFixed(2)),
-      });
-      return records;
     });
   }, [
     neonEngineState.verifiedProposal,
     neonEngineState.currentVerdict,
     neonEngineState.ruleHeuristics.priceActionSignal,
     marketState.isLiveHydrated,
-    marketState.quote.spread,
+    marketState.quote.spread,marketState.quote.timestamp,
   ]);
 
   // Register verified 8-Daemon generated trades into Outcome Ledger
@@ -1563,8 +1574,7 @@ export default function App() {
     const dir: 'BUY' | 'SELL' = dt.direction === 'long' ? 'BUY' : 'SELL';
     const isBuy = dir === 'BUY';
     const riskPts = Math.max(0.5, Math.abs(dt.entry - dt.stop));
-    setOutcomeRecords((prev) => {
-      const { records } = registerGeneratedSetup(prev, {
+    captureApproval({
         quote: marketState.quote, regimeAtSignal: candidate.regime,
         review: {bars:marketState.m1Candles,maxSpread:riskConfig.maxAllowedSpreadUSD,
           live:marketState.feedMode==='LIVE_GOLD_STREAM' && !effectiveMacroBlackout &&
@@ -1586,14 +1596,12 @@ export default function App() {
         tp1Price: dt.tp,
         tp2Price: roundToTick(isBuy ? dt.tp + riskPts * 0.7 : dt.tp - riskPts * 0.7),
         plannedNetRR: dt.risk_reward,
-      });
-      return records;
     });
   }, [
     daemonPipeline.generatedTrade,
     daemonPipeline.analyzerReport,
     marketState.isLiveHydrated,
-    marketState.quote.spread,
+    marketState.quote.spread,marketState.quote.timestamp,
   ]);
 
   const handleDismissToast = useCallback((id: string) => {

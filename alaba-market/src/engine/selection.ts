@@ -26,10 +26,17 @@ export function fit(rows:Signal[],signal:Signal){
     return m-2.58*Math.sqrt(mean(x.map(y=>(y-m)**2))/Math.max(1,x.length-1));
   };
   const session=net.filter((_,i)=>Math.floor(sample[i].generatedAt/14400000)%6===Math.floor(signal.generatedAt/14400000)%6);
-  const score=Math.min(lower(train),lower(holdout));
+  // Re-run the out-of-sample comparison with one extra spread of adverse execution.
+  // An observed fill already includes the actual spread, so this stress is never booked.
+  const stressed=sample.slice(split).map((r,i)=>{
+    const distance=Math.abs(r.entryPrice-r.stopLossPrice);
+    return distance>0&&r.spreadAtSignal>=0?holdout[i]-r.spreadAtSignal/distance:NaN;
+  });
+  const stressLower=lower(stressed);
+  const score=Math.min(lower(train),lower(holdout),stressLower);
   const allowed=net.length>=30 && score>0 && session.length>=5 && mean(session)>0 &&
     mean(net.slice(-5))>0 && net.slice(-3).some(r=>r>0);
-  return {allowed,score,count:net.length,holdout:mean(holdout)};
+  return {allowed,score,stressLower,count:net.length,holdout:mean(holdout)};
 }
 
 export function rolloverBlocked(now:number){
@@ -56,14 +63,14 @@ export function select(rows:Signal[],regime:string,q:MarketQuote,bars:Candle[],p
   const current=rows.filter(r=>r.status==='TRACKING_LIVE'&&r.provider===q.provider&&r.feedSymbol===q.symbol&&
     r.regimeAtSignal===regime&&r.generatedAt<=q.timestamp&&q.timestamp-r.generatedAt<=5000);
   if(new Set(current.map(r=>r.direction)).size>1)return stop('Conflicting engine directions');
-  const evaluated=current.filter(r=>r.direction===(sign===1?'BUY':'SELL')&&r.observedFill&&r.confidenceScore>=85)
+  const evaluated=current.filter(r=>r.direction===(sign===1?'BUY':'SELL')&&r.observedFill&&!r.truncated&&!r.tp1Hit&&!r.breakevenLocked&&r.confidenceScore>=85)
     .map(signal=>({signal,model:fit(rows,signal)}));
   if(!evaluated.length)return stop('Waiting for a fresh aligned signal with an observed fill and score >=85');
   const ranked=evaluated.filter(x=>x.model.allowed).sort((a,b)=>b.model.score-a.model.score);
   if(!ranked.length){
     const count=Math.max(...evaluated.map(x=>x.model.count));
     return stop(count<30?'Learning from matching outcomes ('+count+'/30 minimum)':
-      'Evidence check failed across training, holdout, session or recent outcomes');
+      'Evidence failed / training, cost stress, holdout, session or recent outcomes');
   }
   let qualityReason:string|null=null;
   for(const {signal,model} of ranked){
@@ -72,6 +79,11 @@ export function select(rows:Signal[],regime:string,q:MarketQuote,bars:Candle[],p
     const entry=sign===1?q.ask:q.bid;
     const d=sign*(entry-signal.stopLossPrice);
     if(!(d>0&&Math.abs(entry-signal.entryPrice)<=risk.maxAllowedSpreadUSD))continue;
+    const plannedRisk=Math.abs(signal.entryPrice-signal.stopLossPrice);
+    const targetDistance=Math.abs(signal.tp1Price-signal.entryPrice);
+    if(d>plannedRisk*1.15||sign*(entry-signal.entryPrice)>targetDistance*.2){
+      qualityReason="Entry has moved too far toward TP1 or increased stop risk";continue;
+    }
     const [tp1,tp2,tp3]=[signal.tp1Price,signal.tp2Price,signal.tp3Price].map(p=>sign*(p-entry)/d);
     if(!(tp3>tp2&&tp2>tp1&&tp1>0))continue;
     const levels=calculatePreciseSetupLevels(signal.direction,entry,signal.stopLossPrice,q.spread,risk,spec,{tp1,tp2,tp3});
