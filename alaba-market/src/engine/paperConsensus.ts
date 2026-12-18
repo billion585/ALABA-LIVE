@@ -2,7 +2,7 @@ import type {Plan} from './approvalWatch';
 import type {ValidatedCandidate,TradingViewQuote,AccountRiskConfig,EconomicCalendarState,Candle,SetupOutcomeEngineSource as Engine,MarketQuote,SetupOutcomeRecord} from '../types/trading';
 import {analyzeLiveM1DualSetups} from './m1ScalpEngine';
 import {createInitialGeminiNeonState,stepGeminiNeonEngine} from './geminiNeonEngine';
-import {analyzeScalpZone} from './scalpDaemonPipeline';
+import {analyzeScalpZone,generateDaemonTrade} from './scalpDaemonPipeline';
 import {buildVerifiedGeminiPayload,executeDeterministicAuraProtocol} from '../services/auraBridge';
 
 type Side='BUY'|'SELL';
@@ -35,7 +35,15 @@ export function panel(record?:(p:Plan)=>unknown){
     states.set(key,neon);
     if(neon.currentVerdict==='READY_FOR_EXECUTION'&&neon.verifiedProposal){const p=neon.verifiedProposal;votes.GEMINI_NEON_V2=p.direction;record?.({...base,engine:"GEMINI_NEON_V2",fingerprint:"NEON_"+p.direction+"_"+Math.round(p.entryPrice/2),direction:p.direction,entry:p.entryPrice,stop:p.stopLossPrice,tp1:p.tpMinPrice,tp2:p.tpMaxPrice,tp3:p.tpMaxPrice+(p.direction==="BUY"?1:-1)*Math.max(.5,Math.abs(p.entryPrice-p.stopLossPrice))})}
     const daemon=analyzeScalpZone(m1,q.symbol,{m5Candles:m5,htfBias,quote:q,macroBlackoutActive:news.isBlackoutActive,allTvQuotes:allQuotes});
-    if(daemon.zoneDetected&&(daemon.direction==='long'||daemon.direction==='short'))votes.DAEMON_PIPELINE=daemon.direction==='long'?'BUY':'SELL';
+    if(daemon.zoneDetected&&daemon.zone){
+      const plan=generateDaemonTrade(daemon.zone,m1,risk.equity??risk.balance,m5,q);
+      if(plan){
+        const side=plan.direction==='long'?'BUY':'SELL';
+        votes.DAEMON_PIPELINE=side;
+        record?.({...base,engine:'DAEMON_PIPELINE',fingerprint:'DAEMON_'+side+'_'+m1.at(-1)?.timestamp,direction:side,
+          entry:plan.entry,stop:plan.stop,tp1:plan.tp,tp2:plan.tp+(plan.tp-plan.entry)*.5});
+      }
+    }
     return votes;
   }
 }

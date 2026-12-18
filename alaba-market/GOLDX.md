@@ -1,11 +1,11 @@
 # GOLDX local terminal
 
-Run `node supervise.mjs` from alaba-market after `npm run build`. Open http://127.0.0.1:3000. The supervisor restarts failed workers. Keep the terminal, supervisor and machine awake. The server manages one simulated account shared by the five engines.
+Run `node supervise.mjs` from alaba-market after `npm run build`. Open http://127.0.0.1:3000. The supervisor restarts failed workers. Keep the terminal, supervisor and machine awake. The five engines share one paper account. A pinned MT5 demo can also receive automatic entries.
 
 ## Operations
 
 - A qualified research signal can still fail confirmation, spread, news, sample or risk checks. Open Outcomes to compare the setup ID with the fill and exit. The research and paper totals have different denominators.
-- Select Enable alerts in each open dashboard session. Desktop alerts require browser permission. Audio depends on browser playback policy. There is no delivery service for closed browsers.
+- Select Enable alerts in each open dashboard session. Desktop alerts require browser permission. Audio depends on browser playback policy. Windows background alerts run independently through the local supervisor. Mute Windows alerts separately in the demo panel.
 - Forecast targets are conditional. A stop at entry can still lose money after costs and gaps. Inspect execution logs and fills.
 - Source selection changes the dashboard. The paper worker independently selects eligible data and stays with the position provider while open.
 - Use the local demo reader with MT5 running, signed in to demo, with XAUUSDm visible. Set MT5_GOLD_SYMBOL for another visible gold symbol. Leave MT5_BRIDGE_URL unset for this mode. The upstream bridge modal is for a separate remote service.
@@ -14,7 +14,7 @@ Run `node supervise.mjs` from alaba-market after `npm run build`. Open http://12
 
 ## Optional AI audits
 
-Set credentials only in the server .env. Use OPENAI_API_KEY and OPENAI_MODEL, GROQ_API_KEY and GROQ_MODEL, or OLLAMA_MODEL with the model installed on localhost port 11434. Select AUDIT_PROVIDER=openai, groq or ollama. On a failed audit the server tries other configured providers. Configure only providers permitted to receive the summary of validation failures, direction, status and regime. AUDIT_PROVIDER=local keeps these audits deterministic. No AI audit may issue orders or bypass validation.
+
 
 ## Release checks
 
@@ -29,3 +29,20 @@ The paper selector now retests the chronological holdout with one extra spread o
 ### Verification commands
 
 Run npm run lint, npm test, npm run build, and npm run test:browser. The browser test uses Edge and an isolated QA server. Check /api/eye and /api/paper for live status separately. Before considering demo order routing, add broker-side account checks, a duplicate-order guard and ticket reconciliation with the broker ledger.
+Use OLLAMA_MODEL for local audit inference or AUDIT_PROVIDER=local for deterministic review.
+
+## GOLDX demo launch
+
+Keep MT5, Windows and the local supervisor running. The browser may close. The supervisor starts the quote reader and the separate demo gateway. The token-protected HTTPS mirror stays read-only.
+
+1. On Windows use Python 3.12 with MetaTrader5 and install the toast dependencies with **py -3.12 -m pip install --target .goldx-notify windows-toasts==1.4.0**. Set GOLDX_TITLE, GOLDX_BODY and GOLDX_EVENT for one notification test and run **py -3.12 goldx_notify.py --register** once for the current Windows user.
+2. With the intended demo account connected and no open gold exposure, run **py -3.12 goldx_demo.py --bind-demo**. This checks a hypothetical order and saves a fingerprint locally. Never copy the pin to a different account. Start the supervisor after building the dashboard.
+3. Check the live account card. Pause demo blocks new submissions. Paper pause also blocks new entries. Neither control closes a broker position. Manage existing broker positions directly in MT5.
+4. A validated MT5 paper entry must pass the evidence threshold (at least 30 matching historical outcomes), time, quote, news, cost and risk gates and receive independent confirmation. The broker request uses the minimum lot up to 0.01, the initial protective stop and TP1. The demo manager requests an entry stop at +1R and trails one initial risk unit behind price from +1.25R, without loosening the stop. Fees and slippage can still cause a loss. Broker and simulated exits are recorded separately. The desk records the submission result. Confirm fills and exit history in MT5. An ambiguous response should be reconciled in MT5 before resuming.
+5. Check Activity for server alerts and delivery attempts. Retries run up to three times while the supervisor and Windows session are available. Browser-only forecasts and local previews need a running browser. The local paper, demo and notification files contain private data. Keep them out of source control.
+
+## Research and recovery
+
+The local terminal samples the first scored candidate in each eligible minute. An observation ends on a stop, TP1, 30-minute timeout, or a gap exceeding five seconds. The Performance panel excludes gaps and overlaps from comparison. Estimated charges apply to replay only. No observation is treated as a confirmed trade or broker authorization.
+
+Refresh the local research report with **py -3.12 -B goldx_history.py** and **node --import tsx replay.mjs** in sequence. The server reads a successful report within a minute. Run this on a separate machine or outside busy sessions if memory is limited. The replay uses MT5 bid candles and bid/ask ticks with default research limits and no historical news or independent peer feed. The decision profile includes rejected levels, so its results cannot be interpreted as a strategy return. R is the initial price risk of one hypothetical trade. The target frequency is measured within 30 minutes. Lower Brier error means a closer probability estimate. No fitted score automatically changes the live qualification rule.

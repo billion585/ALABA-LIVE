@@ -3,7 +3,7 @@ import {watch} from './godsEye';
 import {localReader} from './mt5Reader';
 import {snapshot} from './src/engine/auditSnapshot';
 import {usable} from './src/engine/evidence';
-import {configuredCommentary,primaryAudit} from './openaiAudit';
+import {configuredCommentary,primaryAudit} from './localCommentary';
 import {installPaper} from './paperService';
 import {sourceTime,coherentBook,currentBooks} from './src/engine/feedRouter';
 import {readFileSync,existsSync} from 'node:fs';
@@ -11,7 +11,7 @@ import {writeFile,rename} from 'node:fs/promises';
 import {brokerCheck} from './src/engine/exposure';
 import {SpotHistory} from './src/engine/spotHistory';
 const history=new SpotHistory();
-let scannerRetryAt=0;
+let scannerFailures=0,scannerRetryAt=0;
 let scannerStatus='Pending',swissStatus='Pending';
 let lastSwissTs=0;
 let lastSwissTime=0;
@@ -89,7 +89,7 @@ app.use(express.json({ limit: '1mb' }));
 app.get('/api/health', (_req, res) => {
   const clock=Date.now();
   const fresh=Object.keys(liveBooks()).length;
-  res.set('Cache-Control','no-store').json({ ok: true, terminal:{exness:localMT5.exness,observedAt:localMT5.observedAt,state:localMT5.state},geminiConfigured:!!ai,archiveHealth,scannerStatus,swissStatus,scannerRetryAt,freshSpotFeeds:fresh, marketReady:fresh>=2, port: PORT, env: isProd ? 'production' : 'development', timestamp: Date.now() });
+  res.set('Cache-Control','no-store').json({ ok: true, terminal:{demo:localMT5.demo,permissions:localMT5.permissions,symbol:localMT5.symbol,lastFault:localMT5.lastFault,restarts:localMT5.restarts,exness:localMT5.exness,observedAt:localMT5.observedAt,state:localMT5.state},geminiConfigured:!!ai,archiveHealth,scannerStatus,swissStatus,scannerRetryAt,freshSpotFeeds:fresh, marketReady:fresh>=2, port: PORT, env: isProd ? 'production' : 'development', timestamp: Date.now() });
 });
 
 // Initialize Gemini Server Clients per gemini-api & gemini-interactions-api skills
@@ -1383,7 +1383,14 @@ async function loadSpot(): Promise<Record<string, CachedQuote>> {
   })
     .then(r=>{
       scannerStatus='HTTP '+r.status;
-      if(!r.ok)scannerRetryAt=Date.now()+([403,429].includes(r.status)?60000:10000);
+      if(r.ok){scannerFailures=0;scannerRetryAt=0}
+      else{
+        const retry=r.headers.get('retry-after')||'';
+        const wait=/^\d+$/.test(retry)?Number(retry)*1000:Date.parse(retry)-Date.now();
+        const delay=[403,429].includes(r.status)?60000*2**Math.min(scannerFailures++,4):10000;
+        scannerRetryAt=Date.now()+Math.max(delay,Number.isFinite(wait)?wait:0);
+        void r.body?.cancel().catch(()=>{});
+      }
       return r.ok?r.json():null;
     }).catch(()=>{scannerStatus='Network unavailable';scannerRetryAt=Date.now()+10000;return null})
     .finally(() => clearTimeout(cfdTimer));
@@ -1554,9 +1561,9 @@ const GOLD_CATALYST_REGEX = /(cpi|nfp|non-farm|fomc|powell|fed |ppi|pce|gdp|reta
 
 function liveBooks(){return currentBooks(multiQuotesCache?.data??{},mt5BridgeLatestQuote,Date.now())}
 const healthy=watch(app,()=>({feeds:Object.keys(liveBooks()).length,
-  archive:archiveHealth,reader:localMT5}),process.env.LOCAL_QA==='1');
+  archive:archiveHealth,reader:{...localMT5,stats:undefined}}),process.env.LOCAL_QA==='1');
 if(process.env.HOST==='127.0.0.1'){
-  installPaper(app,history,liveBooks,()=>economicCalendarCache,PORT,process.env.LOCAL_QA==='1'?'':path.join(__dirname,'.paper-'+PORT+'.json'),healthy);
+  installPaper(app,history,liveBooks,()=>economicCalendarCache,PORT,process.env.LOCAL_QA==='1'?'':path.join(__dirname,'.paper-'+PORT+'.json'),healthy,()=>localMT5);
 }
 app.get('/api/economic-calendar', async (_req, res) => {
   const now = Date.now();

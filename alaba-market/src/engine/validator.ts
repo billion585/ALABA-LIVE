@@ -44,6 +44,7 @@ import { runMultiAgentCoordination } from './agentSystem';
 import { evaluateScalpingStrategies } from './strategyEngine';
 
 export interface SetupCandidateInput {
+  study?:(levels:SetupLevels,score:number)=>void;
   enforceTargetFloor?: boolean;
   quote: MarketQuote;
   candles: Candle[]; // Current entry/setup timeframe candles (M1, M5 or M15)
@@ -669,6 +670,7 @@ export function validateSetup(input: SetupCandidateInput): ValidatedCandidate {
         });
       }
 
+      if(hasLiveMtfSeries&&apexLiveRegime)input.study?.(calculatedLevels,liveFirstPassageTpProb);
       // Gate 9 Check: Directional Stop Validation
       const maxStopDollars = Math.max(30.0, 5.0 * indicators.atr14);
       if (candidateDirection === 'BUY' && calculatedLevels.stopLossPrice < calculatedLevels.entryPrice) {

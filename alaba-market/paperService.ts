@@ -1,7 +1,11 @@
+import {liveStudy} from './liveStudy';
+import {demoDesk} from './demoDesk';
+import {breaker,reviewAt,walk} from './src/engine/flight';
+import {propose} from './src/engine/shadowLab';
 import {approvalJournal} from './approvalJournal';
 import {localAudit,stopCooldown} from './src/engine/localAudit';
 import {shadowService} from './shadowService';
-import {explain,auditConfig,primaryAudit} from './openaiAudit';
+import {attempts,explain,auditConfig,primaryAudit} from './localCommentary';
 import {impulse} from './src/engine/impulse';
 import {panel,confirmation,type Votes} from './src/engine/paperConsensus';
 import {forward} from './src/engine/forward';
@@ -31,14 +35,21 @@ export function continuous(history:SpotHistory,symbol:string,tf:string,ms:number
   while(start && rows[start-1][6]===end && rows[start-1][5]>=2){start--;end-=ms}
   return rows.slice(start).map(([timestamp,open,high,low,close,volume])=>({timestamp,open,high,low,close,volume,isClosed:true}));
 }
-export function installPaper(app:Express,history:SpotHistory,books:()=>Record<string,TradingViewQuote>,calendar:()=>Calendar|null,port:number,file:string,healthy=()=>true){
+export function installPaper(app:Express,history:SpotHistory,books:()=>Record<string,TradingViewQuote>,calendar:()=>Calendar|null,port:number,file:string,healthy=()=>true,reader:()=>any=()=>null){
+  const research=liveStudy(file);
+  const desk=demoDesk(file,reader);
   let state={contract:{...DEFAULT_GOLD_SPECS},version:1,day:day(),bot:createInitialBotState(),risk:{...DEFAULT_RISK_CONFIG,equity:10000,lotCap:1},
     rows:[] as SetupOutcomeRecord[],source:'',lastEntry:'',entries:0,revision:0};
   const lab=shadowService(file);
   let observed:MarketQuote[]=[];
   let researchBars:ReturnType<typeof continuous>=[];
   const approvals=approvalJournal(file);
-  const evaluate=panel(approvals.record);
+  const links=new Map<string,string>();
+  const evaluate=panel(plan=>{
+    const id=approvals.record(plan);
+    if(id)links.set(plan.engine,id);
+    return id;
+  });
   let observation='';
   let evaluated=false;
   let votes:Votes={};
@@ -82,27 +93,42 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     if(!local(req))return res.sendStatus(403);
     res.set('Cache-Control','no-store').attachment('shadow-research.json').json(lab.export());
   });
-  let nextCheck=0;
+  let nextCheck=0,until=0,lastStudy=0,study=walk([]),aiCheck:Record<string,string>={},checked=0;
+  app.post('/api/paper/desk',(req,res)=>{
+    if(!local(req)||req.headers.origin!=='http://'+req.headers.host||!req.is('application/json'))return res.sendStatus(403);
+    if(req.body?.tab===true){desk.tab();return res.sendStatus(200)}
+    return res.sendStatus(desk.change(req.body?.paused,req.body?.muted)?200:409)
+  });
+  app.get('/api/paper/pulse',(req,res)=>{
+    if(!local(req))return res.sendStatus(403);
+    res.set('Cache-Control','no-store').json({beat});
+  });
+  app.get('/api/paper/replay',(req,res)=>{
+    if(!local(req))return res.sendStatus(403);
+    res.set('Cache-Control','no-store').json([...state.bot.positions,...state.bot.closedTrades]);
+  });
   app.post('/api/paper/ai-check',async(req,res)=>{
     if(!local(req)||req.headers.origin!=='http://'+req.headers.host||!req.is('application/json'))return res.sendStatus(403);
     if(Date.now()<nextCheck)return res.sendStatus(429);
     nextCheck=Date.now()+60000;
-    const results=await Promise.all(['openai','groq','ollama'].map(async provider=>{
+    const results=await Promise.all(['ollama'].map(async provider=>{
       const {configured,model}=auditConfig({...process.env,AUDIT_PROVIDER:provider});
       if(!configured)return [provider,provider==='ollama'?'No local model selected':'Missing '+provider.toUpperCase()+'_API_KEY'];
-      const key=provider==='openai'?process.env.OPENAI_API_KEY:provider==='groq'?process.env.GROQ_API_KEY:'';
+      const key='';
       const note=await explain(JSON.stringify({status:'Connection test',failed:[]}),provider,model,key||'').catch(()=>null);
       return [provider,note?'Verified '+model:'No valid response'];
     }));
-    res.set('Cache-Control','no-store').json(Object.fromEntries(results));
+    res.set('Cache-Control','no-store').json(aiCheck=Object.fromEntries(results));checked=Date.now();
   });
   app.get('/api/paper', (req,res)=>{
     if(!local(req))return res.sendStatus(403);
     const {bot,risk,revision,entries,rows}=state;
     const sample=rows.filter(r=>r.resolvedAt&&r.observedFill&&!r.truncated&&Number.isFinite(r.realizedR)&&Number.isFinite(r.costR));
-    const trades=bot.closedTrades;
-    res.set('Cache-Control','no-store').json({beat,books:books(),approvals:approvals.report(),evaluated,learning:localAudit(lab.export()),signals:rows.filter((r,i)=>i<25||r.status==='TRACKING_LIVE').map(({path,importedPath,...s})=>s),lab:lab.report(),audit:primaryAudit(),observation,reason:issue||reason,quote,minutes,revision,entries,risk,
-      contract:state.contract,votes,dailyRealizedPnL:bot.dailyRealizedPnL,closedTrades:trades,executionLogs:bot.executionLogs,enabled:bot.enabled,balance:bot.balance,equity:bot.equity,positions:bot.positions,latest:trades.slice(0,5),
+    const compact=({review,...p}:typeof bot.positions[number])=>({...p,review:review?{...review,marks:[]}:undefined});
+    const trades=bot.closedTrades.map(compact);
+    if(Date.now()-lastStudy>60000){study=walk(lab.export());lastStudy=Date.now()}
+    res.set('Cache-Control','no-store').json({beat,calibration:research.report(),desk:desk.report(),ops:{attempts,study,checked,aiCheck,next:reviewAt(Date.now(),minutes,entries,until),ready:healthy()&&!qa&&!issue},books:books(),approvals:approvals.report(),evaluated,learning:localAudit(lab.export()),signals:rows.filter((r,i)=>i<25||r.status==='TRACKING_LIVE').map(({path,importedPath,...s})=>s),lab:lab.report(),audit:primaryAudit(),observation,reason:issue||reason,quote,minutes,revision,entries,risk,
+      contract:state.contract,votes,dailyRealizedPnL:bot.dailyRealizedPnL,closedTrades:trades,executionLogs:bot.executionLogs,enabled:bot.enabled,balance:bot.balance,equity:bot.equity,positions:bot.positions.map(compact),latest:trades.slice(0,5),
       forward:forward(trades),samples:sample.length,tracking:rows.filter(r=>r.status==='TRACKING_LIVE').length,
       wins:trades.filter(p=>p.realizedPnL>0).length,total:trades.length,net:trades.reduce((a,p)=>a+p.realizedPnL,0)});
   });
@@ -131,13 +157,13 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     state.revision++;save();return res.sendStatus(issue?503:200);
   });
   function step(){
-    observation='';votes={};evaluated=false;
+    until=0;observation='';votes={};evaluated=false;
     const now=Date.now(),all=Object.values(books()).filter(q=>available(q,now));
     if(state.day!==day()){state.day=day();state.entries=0;state.bot.dailyRealizedPnL=0;save()}
     const open=state.bot.positions[0];
     const candidates=all.filter(q=>open?q.symbol===open.symbol&&q.provider===state.source:history.matches(q.symbol,q.provider)).map(q=>({q,bars:history.matches(q.symbol,q.provider)?continuous(history,q.symbol,'1m',60000,now):[]}))
       .sort((a,b)=>Number(b.q.spread<=state.risk.maxAllowedSpreadUSD)-Number(a.q.spread<=state.risk.maxAllowedSpreadUSD)
-        ||Math.min(25,b.bars.length)-Math.min(25,a.bars.length)||a.q.spread-b.q.spread);
+        ||Math.min(25,b.bars.length)-Math.min(25,a.bars.length)||Number(b.q.symbol==="MT5:XAUUSD")-Number(a.q.symbol==="MT5:XAUUSD")||a.q.spread-b.q.spread);
     const best=candidates[0];
     const prior=quote;
     quote=null;minutes=best?.bars.length??0;
@@ -164,6 +190,11 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     if(open){
       if(q.provider!==state.source)return 'Position source mismatch';
       if(!prior||prior.provider!==q.provider||prior.symbol!==q.symbol||prior.timestamp<q.timestamp){
+        if(open.review){
+          const marks=open.review.marks;
+          marks.push([q.timestamp,q.bid,q.ask,open.stopLoss]);
+          if(marks.length>1800)marks.splice(1,1);
+        }
         state.bot=updatePositionsWithQuote(state.bot,q,state.contract,best.bars);save();
       }
       return state.bot.positions.length?'Monitoring open trade':'Trade closed';
@@ -171,29 +202,36 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     if(!state.bot.enabled||issue)return 'Entries paused';
     if(!healthy())return 'Watchdog verification pending';
     if(qa)return 'QA blocked '+qa;
-    if(forward(state.bot.closedTrades).drift&&now-(state.bot.closedTrades[0]?.closeTime??now)<86400000)return 'Last 20 trades nonpositive / 24h cooling period';
-    if(rolloverBlocked(now))return 'Rollover pause until 01:00 UTC';
+    const circuit=breaker(state.bot.closedTrades,state.bot.balance,state.bot.dailyRealizedPnL,state.risk.maxDailyDrawdownPercent,now);
+    if(circuit.reason){until=circuit.until;return circuit.reason}
+    if(forward(state.bot.closedTrades).drift&&now-(state.bot.closedTrades[0]?.closeTime??now)<86400000){until=(state.bot.closedTrades[0]?.closeTime??now)+86400000;return 'Last 20 trades nonpositive / 24h cooling period'}
+    const rollover=rolloverBlocked(now);
     if(state.entries>=5)return 'Daily paper quota reached';
+    researchBars=best.bars;
     if(minutes<25)return 'Collecting continuous M1 history ('+minutes+'/25)';
     const cal=calendar();
-    if(!cal?.events.length||cal.fetchedAt>now||now-cal.fetchedAt>900000)return 'Waiting for current USD calendar';
-    const news:EconomicCalendarState={status:'LIVE',lastFetchedAt:cal.fetchedAt,source:cal.source,autoBlackoutEnabled:true,
-      activeBlackoutEvent:null,nextHighImpactEvent:null,minutesUntilNext:null,upcomingEvents:cal.events,
-      isBlackoutActive:cal.events.some(e=>e.impact==='High'&&Math.abs(e.timestampMs-now)<=900000)};
-    if(news.isBlackoutActive)return 'USD news blackout';
+    const staleCalendar=!cal?.events.length||cal.fetchedAt>now||now-cal.fetchedAt>900000;
+    const news:EconomicCalendarState={status:'LIVE',lastFetchedAt:cal?.fetchedAt??0,source:cal?.source??'',autoBlackoutEnabled:true,
+      activeBlackoutEvent:null,nextHighImpactEvent:null,minutesUntilNext:null,upcomingEvents:cal?.events??[],
+      isBlackoutActive:staleCalendar||(cal?.events??[]).some(e=>e.impact==='High'&&Math.abs(e.timestampMs-now)<=900000)};
+    if(!staleCalendar&&news.isBlackoutActive){until=Math.max(...cal.events.filter(e=>e.impact==='High'&&Math.abs(e.timestampMs-now)<=900000).map(e=>e.timestampMs+900001))}
     const risk={...state.risk,balance:state.bot.balance,equity:state.bot.equity};
     if(Math.min(risk.balance,risk.equity)<=0)return 'Insufficient paper capital';
     if(q.spread>risk.maxAllowedSpreadUSD)return 'Spread above paper limit';
     const m15=continuous(history,q.symbol,'15m',900000,now);
     const bias=m15.length<3?'NEUTRAL':m15.at(-1)!.close>m15.at(-3)!.close?'BULLISH':m15.at(-1)!.close<m15.at(-3)!.close?'BEARISH':'NEUTRAL';
     const m5=continuous(history,q.symbol,'5m',300000,now),h1=continuous(history,q.symbol,'1h',3600000,now);
-    researchBars=best.bars;
-    const c=validateSetup({quote:q,candles:best.bars,m1Candles:best.bars,m5Candles:m5,
+    let probeLevels:import('./src/types/trading').SetupLevels|undefined,rawScore=0;
+    const c=validateSetup({study:(levels,score)=>{probeLevels=levels;rawScore=score},quote:q,candles:best.bars,m1Candles:best.bars,m5Candles:m5,
       m15Candles:m15,h1Candles:h1,htfBias:bias,activePositionsCount:0,
-      currentDailyDrawdownPercent:100*Math.max(0,-state.bot.dailyRealizedPnL)/risk.balance,macroBlackoutActive:false,
+      currentDailyDrawdownPercent:100*Math.max(0,-state.bot.dailyRealizedPnL)/risk.balance,macroBlackoutActive:news.isBlackoutActive,
       riskConfig:risk,specs:state.contract,websocketConnected:true,enforceTargetFloor:true});
-    votes=evaluate(c,best.bars,m5,m15,h1,all,risk,news,state.bot.dailyRealizedPnL);
+    if(probeLevels)research.record(q,probeLevels,rawScore,c.primaryRejectionReason||c.status,state.contract.defaultSlippage+state.contract.commissionPerLot/state.contract.contractSize);
+    links.clear();votes=evaluate(c,best.bars,m5,m15,h1,all,risk,news,state.bot.dailyRealizedPnL);
     evaluated=true;
+    if(rollover)return 'Rollover pause until 01:00 UTC';
+    if(staleCalendar)return 'Waiting for current USD calendar';
+    if(news.isBlackoutActive)return 'USD news blackout';
     const l=c.levels;
     if(!l||c.isProvisional||c.status!==l.direction+' QUALIFIED')return c.primaryRejectionReason||c.status;
     const result=registerGeneratedSetup(state.rows,{contract:state.contract,quote:q,regimeAtSignal:c.regime,engineSource:'DECISION_ENGINE',
@@ -212,10 +250,14 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     if(stopCooldown(state.bot.closedTrades,q.symbol,signal.direction,now))return 'Same-side loss pause / 15 min after a stop or repeated losses in the past hour';
     const pending=confirmation(votes,signal,q);
     if(pending)return pending;
+    if(!links.has("DECISION_ENGINE")||approvals.report().error)return "Approval journal not confirmed";
     const next=processCandidateForExecution(state.bot,{...c,id:signal.id,levels},risk,0,state.contract);
     if(!next.positions.length)return 'Risk limit or cooldown';
+    const probe=propose(best.bars,q,now,'Paper fill',state.contract.defaultSlippage+state.contract.commissionPerLot/state.contract.contractSize);
+    next.positions[0].review={links:[...links].filter(([name])=>Object.keys(votes).includes(name)).map(([,id])=>id),engine:signal.engineSource,pattern:probe?.pattern??'Unclassified',range:probe?.unit??0,regime:c.regime,delay:q.timestamp-signal.generatedAt,marks:[[q.timestamp,q.bid,q.ask,next.positions[0].stopLoss]]};
     next.positions[0].confirmedBy=Object.keys(votes);next.positions[0].provider=q.provider;
     state.bot=updatePositionsWithQuote(next,q,state.contract,best.bars);state.source=q.provider;state.lastEntry=signal.id;state.entries++;save();
+    if(!issue&&state.bot.positions.length)desk.send(state.bot.positions[0],risk,q.timestamp);
     return 'Opened simulated trade';
   }
   setInterval(()=>{
@@ -223,6 +265,10 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     researchBars=[];
     try{reason=step();beat=Date.now()}
     catch(e){reason='Paper evaluation error';console.error(reason,e);return}
+    try{
+      research.tick(observed,beat);
+      desk.tick(approvals.all().slice(0,60),state.rows.slice(0,60),[...state.bot.positions,...state.bot.closedTrades.slice(0,20)]);
+    }catch(e){console.error('Delivery journal unavailable',e)}
     try{
       const spec=state.contract;
       lab.observe(quote,researchBars,state.bot.positions.length||issue?'':reason,

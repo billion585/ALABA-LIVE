@@ -1,3 +1,5 @@
+import {Demo} from './components/Demo';
+import {Flight} from './components/Flight';
 import {queueApproval,flushApprovals} from './services/approvalQueue';
 import {ledgerAlerts} from './services/ledgerAlerts';
 import {getAudioContext} from './services/alertService';
@@ -2508,7 +2510,7 @@ export default function App() {
       <header className="flex items-center justify-between gap-8 px-6 py-3.5 border-b border-slate-800 bg-slate-950/95 sticky top-0 z-40 backdrop-blur">
         {/* Zone 1: Single text element wordmark with live market price ticker */}
         <div className="flex items-center gap-3 shrink-0">
-          <div className={"gx-radar "+(account?.positions.length||confirmedSetup?"gx-armed":"")}>X</div>
+          <div className={"gx-radar "+(account?.positions.length||confirmedSetup?"gx-armed":"")}><span className="gx-cross">X</span></div>
           <div className="flex items-baseline gap-2">
             <span className="text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
               GOLDX
@@ -2619,6 +2621,7 @@ export default function App() {
       {/* ============================================================== */}
       {/* TRADINGVIEW REAL-TIME AUTO-SYNC BAR (LIVE PULSE + L2 + NEWS + ALERTS) */}
       {/* ============================================================== */}
+      {account&&<Demo d={account} offline={paper.offline} alerts={alertPrefs.desktopPushEnabled&&getDesktopNotificationPermission()==="granted"}/>}
       <Command local={outcomeRecords} symbol={tvSymbol}
         previews={marketState.isLiveHydrated&&isQuoteVerifiedFresh&&marketState.feedMode==="LIVE_GOLD_STREAM"?{
           DECISION_ENGINE:confirmedSetup&&!["STOPPED_OUT","TP3_COMPLETED","STRUCTURALLY_INVALIDATED"].includes(confirmedSetup.lifecycle)?confirmedSetup.direction:undefined,
@@ -2638,6 +2641,7 @@ export default function App() {
         limit={riskConfig.maxAllowedSpreadUSD} active={globalOpenPositionsCount} sync={syncState.isAutoSyncEnabled}
         onSettings={()=>setShowSettings(v=>!v)} transport={marketState.connectionStatus}/>
       <GodsEye cloud={cloudState} onDomain={setAllowedDomain}/>
+      {account&&<Flight d={account} offline={paper.offline}/>}
       <PaperDesk paper={paper}/>
       <div className="deck-settings" hidden={!showSettings}>
       <TradingViewSyncBar

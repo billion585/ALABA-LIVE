@@ -4,7 +4,7 @@ import {usable} from './evidence';
 type Tick=[number,number,number];
 export type Probe={
   source:string; symbol:string; side:1|-1; pattern:string; reason:string; start:number;
-  unit:number; cost:number; path:Tick[]; end?:number; result?:number; gap?:boolean;
+  structure?:number;unit:number; cost:number; path:Tick[]; end?:number; result?:number; gap?:boolean;
 };
 
 // One observation at a time. These are standardised hypothetical brackets, never orders.
@@ -30,7 +30,7 @@ export function propose(bars:Candle[],q:MarketQuote,now:number,reason:string,cos
     swept?'Sweep reclaim':trend&&side*(prev.close-prev.open)<0&&side*last.close>edge(prev)?'Pullback recovery':
     thrust>unit*.5&&thrust>side*(prev.close-b[22].close)&&side*last.close>pivot?'Acceleration':'Baseline';
   return {source:q.provider,symbol:q.symbol,side,pattern,reason:reason.slice(0,180),start:q.timestamp,
-    cost,unit,path:[[q.timestamp,q.bid,q.ask]]};
+    structure:side*last.close-Math.min(...b.slice(-5).map(floor)),cost,unit,path:[[q.timestamp,q.bid,q.ask]]};
 }
 
 export function advance(p:Probe,q:MarketQuote|null,now:number){

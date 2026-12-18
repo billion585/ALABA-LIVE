@@ -446,6 +446,7 @@ export interface AccountRiskConfig {
 }
 
 export interface Position {
+  review?:{links?:string[];regime:string;pattern:string;range:number;delay:number;engine:string;marks:number[][]};
   confirmedBy?: string[];
   provider?:string;
   entrySpread?:number;

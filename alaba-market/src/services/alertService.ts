@@ -1,3 +1,4 @@
+import {dispatch} from './delivery';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -223,19 +224,7 @@ export function triggerTradingAlert(params: {
     'Notification' in window &&
     Notification.permission === 'granted'
   ) {
-    try {
-      new Notification(title, {
-        body,
-        tag: dedupeKey,
-        silent: prefs.audioEnabled,
-      });
-      osDelivered = true;
-    } catch {
-      osDelivered = false;
-      if('serviceWorker' in navigator)void navigator.serviceWorker.register('/goldx-notifications.js')
-        .then(()=>navigator.serviceWorker.ready).then(reg=>reg.showNotification(title,{body,tag:dedupeKey,silent:prefs.audioEnabled}))
-        .catch(()=>console.warn('Desktop delivery unavailable. See Outcomes.'));
-    }
+    dispatch(dedupeKey,title,body,prefs.audioEnabled,cooldownMs);
   }
 
   // Always emit a live in-app Push Toast when Push is enabled (guarantees delivery even in sandboxed iframes)

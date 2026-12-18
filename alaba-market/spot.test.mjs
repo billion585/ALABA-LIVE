@@ -110,7 +110,7 @@ test('fresh fallback respects provider, pin, expiry and time skew',()=>{
 import {continuous,settingsValid} from './paperService.ts';
 import {createInitialBotState,processCandidateForExecution,updatePositionsWithQuote} from './src/engine/botEngine.ts';
 import {calculatePreciseSetupLevels} from './src/engine/riskEngine.ts';
-import {commentary} from './openaiAudit.ts';
+import {commentary} from './localCommentary.ts';
 import {snapshot} from './src/engine/auditSnapshot.ts';
 test('paper account preserves equity offset, caps size and books partial exits',()=>{
  const r={...risk,equity:9200,lotCap:.05};
@@ -139,9 +139,9 @@ test('offline audit suppresses stale levels and optional commentary excludes acc
  const c={quoteSnapshot:{...q,isStale:true},gateResults:[],balance:1234567,levels:{positionSizeLots:1}};
  assert.equal(snapshot(c).gateAuditSummary,'Data blocked');
  assert.equal(await commentary(c,'fixture','demo',async(url,opts)=>{
- assert.ok(!opts.body.includes('1234567'));assert.equal(JSON.parse(opts.body).store,false);
- return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Snapshot'}]}]});
- }),'Snapshot');
+ assert.ok(!opts.body.includes('1234567'));assert.equal(new URL(url).hostname,"127.0.0.1");
+ return Response.json({done:true,message:{content:JSON.stringify({focus:'No recorded failures'})}});
+ }),'Review focus / No recorded failures');
 });
 
 test('five-engine parity in daylight and rollover protection at night',()=>{
@@ -289,7 +289,7 @@ test('router excludes simulated sources and zero spreads before ranking',()=>{
 });
 
 import {propose,advance,compareLab} from './src/engine/shadowLab.ts';
-import {auditConfig,explain} from './openaiAudit.ts';
+import {auditConfig,explain} from './localCommentary.ts';
 const sampleBars=Array.from({length:25},(_,i)=>({timestamp:now-(25-i)*60000,open:1999.4,high:2000.2,low:1999.2,close:2000,volume:20,isClosed:true}));
 const probe=()=>propose(sampleBars,q,now,'Rejected',.1);
 test('shadow paths use executable quotes, costs and adverse gaps without trading',()=>{
@@ -321,17 +321,11 @@ test('shadow shortlist requires chronological evidence, drift suspends and overl
 });
 test('AI adapters keep keys off the local request and reject incomplete provider outputs',async()=>{
  assert.equal(auditConfig({}).configured,false);
- assert.equal(auditConfig({AUDIT_PROVIDER:'groq',GROQ_MODEL:'test'}).configured,false);
  assert.equal(await explain('{}','ollama','demo','secret',async(url,o)=>{
    assert.match(url,/127.0.0.1:11434/);assert.ok(!JSON.stringify(o).includes('secret'));
    return Response.json({done:true,message:{content:'Local'}})
  }),'Local');
- assert.equal(await explain('{}','groq','demo','fixture',async(url,o)=>{
-   assert.match(url,/api.groq.com/);assert.equal(o.headers.Authorization,'Bearer fixture');
-   return Response.json({choices:[{finish_reason:'stop',message:{content:'Cloud'}}]})
- }),'Cloud');
- assert.equal(await explain('{}','openai','demo','fixture',async()=>Response.json({status:'incomplete'})),null);
- assert.equal(await explain('{}','groq','demo','fixture',async()=>new Response(null,{status:429})),null);
+ assert.equal(await explain('{}','remote','demo','fixture',async()=>assert.fail()),null);
 });
 
 import {delayed} from './src/engine/shadowLab.ts';
@@ -348,14 +342,12 @@ test('delayed entry requires two-sided confirmation and respects the original ob
  assert.equal(delayed(p),null);
 });
 
-import {configuredCommentary} from './openaiAudit.ts';
-test('AI audit switches providers on rate limit, preserving attribution',async()=>{
- const hosts=[];
- const result=await configuredCommentary({gateResults:[]},{OPENAI_API_KEY:'dummy',GROQ_API_KEY:'test'},async url=>{
- hosts.push(new URL(url).hostname);
- return hosts.length===1?new Response('',{status:429}):Response.json({choices:[{finish_reason:'stop',message:{content:'Audit complete'}}]});
+import {configuredCommentary} from './localCommentary.ts';
+test('offline audit never leaves localhost on failure',async()=>{
+ const result=await configuredCommentary({gateResults:[]},{OLLAMA_MODEL:'small'},async url=>{
+ assert.equal(new URL(url).hostname,'127.0.0.1');return new Response('',{status:429});
  });
- assert.deepEqual(hosts,['api.openai.com','api.groq.com']);assert.equal(result.provider,'groq');
+ assert.equal(result,null);
 });
 
 import {coherentBook} from './src/engine/feedRouter.ts';
@@ -411,7 +403,7 @@ test('shadow tracking keeps the original feed when the best quote switches',()=>
 });
 
 import {approvalJournal} from './approvalJournal.ts';
-import {primaryAudit} from './openaiAudit.ts';
+import {primaryAudit} from './localCommentary.ts';
 import {makeWatch,advanceWatch} from './src/engine/approvalWatch.ts';
 const plan={at:now,entry:2000.2,stop:1998,tp1:2002,tp2:2004,tp3:2006,engine:'DECISION_ENGINE',fingerprint:'test',symbol:q.symbol,provider:q.provider,direction:'BUY',limit:false};
 test('approved plans stay separate from trades, survive quote switches and follow bid to exit',()=>{
@@ -440,7 +432,7 @@ test('thin historical edges and repeated losses are blocked',()=>{
  assert.ok(!stopCooldown(losses,q.symbol,'BUY',now+3600000));
 });
 test('missing preferred cloud key falls through to configured Ollama and focus is restricted to known gates',async()=>{
- assert.equal(primaryAudit({AUDIT_PROVIDER:'openai',OLLAMA_MODEL:'small'}).provider,'ollama');
+ assert.equal(primaryAudit({AUDIT_PROVIDER:'auto',OLLAMA_MODEL:'small'}).provider,'ollama');
  const call=focus=>explain(JSON.stringify({failed:['spread']}),'ollama','small','',async()=>Response.json({done:true,message:{content:JSON.stringify({focus})}}));
  assert.equal(await call('spread'),'Review focus / spread');assert.equal(await call('invented'),null);
 });

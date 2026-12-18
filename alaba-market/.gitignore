@@ -10,3 +10,6 @@ coverage/
 .spot-bars.json*
 
 .paper-*.json*
+
+.goldx-notify/
+__pycache__/

@@ -31,7 +31,7 @@ process.once('SIGTERM',stop);process.once('SIGINT',stop);
 let backoff=3000;
 while(!stopping){
   child=spawn(process.execPath,['--import','tsx','server.ts','--port',String(port)],{windowsHide:true,stdio:'inherit',
-    env:{...process.env,PORT:String(port),NODE_ENV:'production',HOST:host,MT5_READ_ONLY:'1',SPOT_RECORD_ALWAYS:'1'}});
+    env:{...process.env,PORT:String(port),NODE_ENV:'production',HOST:host,GOLDX_DEMO:'1',MT5_READ_ONLY:'1',SPOT_RECORD_ALWAYS:'1'}});
   const current=child;
   let ended=false,failures=0,ready=false;
   const startupDeadline=Date.now()+180000;
@@ -42,14 +42,14 @@ while(!stopping){
     await wait(10000);
     if(ended||stopping)break;
     try{
-      const r=await fetch('http://127.0.0.1:3000/api/paper',{signal:AbortSignal.timeout(5000)});
+      const r=await fetch('http://127.0.0.1:3000/api/paper/pulse',{signal:AbortSignal.timeout(9000)});
       const report=await r.json();
-      if(!r.ok||!report.beat||Math.abs(Date.now()-report.beat)>15000)throw Error();
+      if(!r.ok||!report.beat||Math.abs(Date.now()-report.beat)>15000)throw Error('Pulse '+r.status+' age '+(Date.now()-report.beat));
       ready=true;failures=0;backoff=3000;
-    }catch{
+    }catch(error){
       if(!ready&&Date.now()<startupDeadline)continue;
-      console.warn(new Date().toISOString(),'Missing worker heartbeat',++failures);
-      if(failures>=4&&!ended&&!stopping)current.kill();
+      console.warn(new Date().toISOString(),'Missing worker heartbeat',++failures,error?.message);
+      if(failures>=6&&!ended&&!stopping)current.kill();
     }
   }
   if(stopping)break;
