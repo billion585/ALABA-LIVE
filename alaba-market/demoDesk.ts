@@ -1,24 +1,58 @@
+import {summarize,type Trial} from './src/engine/scoreStudy';
 import {execFile} from 'node:child_process';
-import {existsSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
+import {connectJournal} from './journal';
+import {createHash} from 'node:crypto';
 import {ledgerAlerts} from './src/services/ledgerAlerts';
 import type {Position,AccountRiskConfig,SetupOutcomeRecord} from './src/types/trading';
 import type {Watch} from './src/engine/approvalWatch';
 
 type Notice={key:string;title:string;body:string;at:number;tries:number;status:string;next:number};
-type Receipt={stop?:number;side?:string;expected?:number;broker?:any;id:string;at:number;status:string;ticket?:string;price?:number};
-type Store={events:Notice[];orders:Receipt[];muted:boolean;paused:boolean};
+type Receipt={tag?:string;stop?:number;side?:string;expected?:number;broker?:any;id:string;at:number;status:string;ticket?:string;price?:number};
+export type Store={events:Notice[];orders:Receipt[];muted:boolean;paused:boolean};
 export function demoDesk(file:string,reader:()=>any){
  const path=file+'.desk',active=!!file&&process.env.LOCAL_QA!=='1'&&process.env.HOST==='127.0.0.1'&&process.env.GOLDX_DEMO==='1';
  let data:Store={events:[],orders:[],muted:false,paused:false},error='',busy=false,first=true,lastTab=0;
- if(active&&existsSync(path))try{
-   const loaded=JSON.parse(readFileSync(path,'utf8'));
-   if(!Array.isArray(loaded.events)||!Array.isArray(loaded.orders))throw Error();
-   data=loaded;
- }catch{error='GOLDX desk archive unavailable'}
+ let reportAt=0,daily:any=[],reportIssue='';
+ function reports(rows:Trial[],watches:Watch[]){
+   if(!journal||Date.now()<reportAt)return;
+   const now=Date.now(),day=(t:number)=>Math.floor((t+3600000)/86400000);
+   const today=day(now);
+   try{
+     for(const key of [today-1,today]){
+       const inDay=(at:number)=>day(at)===key;
+       const date=new Date(key*86400000).toISOString().slice(0,10);
+       const orders=data.orders.filter(o=>o.broker?.closed&&inDay(o.broker.exitAt));
+       const sample=rows.filter(r=>inDay(r.at));
+       const {n,wins,gaps,net}=summarize(sample);
+       const engines=['DECISION_ENGINE','AURA_CORE_V5','M1_10_STAGE','GEMINI_NEON_V2','DAEMON_PIPELINE'].map(engine=>{
+         const all=watches.filter(w=>w.engine===engine&&inDay(w.at));
+         const done=all.filter(w=>w.stage==='Closed'&&w.result&&!w.result.truncated&&Number.isFinite(w.result.realizedR));
+         const score=done.reduce((s,w)=>s+w.result!.realizedR-(w.result!.costR??0),0);
+         return {engine,approvals:all.length,closed:done.length,score:+score.toFixed(2)};
+       });
+       const entry={date,generated:now,notifications:data.events.filter(e=>inDay(e.at)).length,brokerExits:orders.length,
+         booked:+orders.reduce((s,o)=>s+o.broker.net,0).toFixed(2),engines,n,wins,gaps,net};
+       journal.db.prepare('INSERT OR REPLACE INTO reports VALUES(?,?)').run(date,JSON.stringify(entry));
+     }
+     daily=journal.db.prepare('SELECT body FROM reports ORDER BY day DESC LIMIT 7').all().map(r=>JSON.parse(String(r.body)));
+     reportAt=now+60000;reportIssue='';
+   }catch{reportIssue='Daily report pending';reportAt=now+5000}
+ }
+ let journal:ReturnType<typeof connectJournal>|undefined,retryAt=0,failures=0;
+ function fail(e:unknown){
+   error='Desk storage paused / '+((e as any)?.code||'verify archive');
+   retryAt=Date.now()+Math.min(30000,500*2**Math.min(6,failures++));
+   console.warn(new Date().toISOString(),error);
+ }
+ function open(){
+   try{journal=connectJournal(path);data=journal.data;error='';failures=0}
+   catch(e){fail(e)}
+ }
+ if(active)open();
  function save(){
-   if(!active||error)return false;
-   try{writeFileSync(path+'.tmp',JSON.stringify(data));renameSync(path+'.tmp',path);return true}
-   catch{error='GOLDX desk checkpoint failed';return false}
+   if(!active||!journal)return false;
+   try{journal.commit(data);error='';failures=0;return true}
+   catch(e){fail(e);return false}
  }
  function ready(){
    const r=reader(),now=Date.now();
@@ -33,9 +67,11 @@ export function demoDesk(file:string,reader:()=>any){
  function send(p:Position,risk:AccountRiskConfig,at:number){
    if(!active||error||data.orders.some(o=>o.id===p.id))return;
    const ok=ready()&&p.symbol==='MT5:XAUUSD'&&p.confirmedBy?.includes('DECISION_ENGINE')&&p.confirmedBy.length>=2&&p.review?.links?.length;
-   const order:Receipt={id:p.id,at,stop:p.originalStopLoss,expected:p.entryPrice,side:p.direction,status:ok?'Submitted for checks':'Skipped / demo unavailable or unverified'};
+   const tag="GX"+createHash("sha256").update(p.id).digest("hex").slice(0,20);
+   const order:Receipt={tag,id:p.id,at,stop:p.originalStopLoss,expected:p.entryPrice,side:p.direction,status:ok?'Submitted for checks':'Skipped / demo unavailable or unverified'};
    data.orders.unshift(order);
-   if(!save()||!ok)return;
+   if(!save()){order.status='Cancelled / journal unavailable';return}
+   if(!ok)return;
    const child=execFile('py',['-3.12','-B','goldx_demo.py','--approved'],{windowsHide:true,timeout:20000},(err,out)=>{
      try{
        if(err)throw err;
@@ -46,19 +82,22 @@ export function demoDesk(file:string,reader:()=>any){
      add('demo/'+p.id,'MT5 demo / '+p.direction,order.status,Date.now());save();
    });
    child.stdin?.on('error',()=>{});
-   child.stdin?.end(JSON.stringify({at,direction:p.direction,entry:p.entryPrice,stop:p.originalStopLoss,tp:p.tp1,
+   child.stdin?.end(JSON.stringify({tag,at,direction:p.direction,entry:p.entryPrice,stop:p.originalStopLoss,tp:p.tp1,
      spread:risk.maxAllowedSpreadUSD,risk:risk.maxRiskPerTradePercent,lots:p.initialLots}));
  }
- function tick(watches:Watch[],signals:SetupOutcomeRecord[],positions:Position[]){
-   if(!active||error)return;
+ function tick(watches:Watch[],signals:SetupOutcomeRecord[],positions:Position[],rows:Trial[]=[]){
+   if(!active)return;
+   if(error){if(Date.now()<retryAt)return;if(!journal)open();else save();if(error)return}
    let dirty=false;
    const snapshot=reader()?.stats;
    for(const item of snapshot?.broker??[]){
-     const receipt=data.orders.find(o=>o.ticket===item.ticket);
+     const receipt=data.orders.find(o=>o.ticket===item.ticket||item.tag&&o.tag===item.tag);
      if(!receipt||receipt.broker?.closed)continue;
      const next={...item,protection:item.protection??receipt.broker?.protection,
        slippage:receipt.expected===undefined?null:+((receipt.side==='BUY'?1:-1)*(item.fill-receipt.expected)).toFixed(4)};
      if(JSON.stringify(receipt.broker)===JSON.stringify(next))continue;
+     receipt.ticket=item.ticket;
+     if(!item.closed)receipt.status='Filled';
      receipt.broker=next;dirty=true;
      if(item.closed){
        receipt.status='Broker closed';
@@ -69,11 +108,12 @@ export function demoDesk(file:string,reader:()=>any){
    for(const e of ledgerAlerts(watches.flatMap(w=>w.result?[w.result]:[]),signals,positions)){
      if(add(e.dedupeKey,e.title,e.body,e.at))dirty=true;
    }
-   first=false;
+   reports(rows,watches);first=false;
    if(dirty&&!save()||busy)return;
    const now=Date.now(),n=data.events.find(e=>e.status==='Queued'&&e.next<=now);
    if(!n)return;
    if(data.muted||now-lastTab<4500&&!n.key.startsWith("demo/")&&!n.key.startsWith("approval/")||now-n.next>300000){n.status=data.muted?'Muted':now-lastTab<4500?'Browser active':'Expired';save();return}
+   if(n.tries>=3){n.status='Failed';save();return}
    n.tries++;n.next=now+10000*n.tries;
    if(!save())return;
    busy=true;
@@ -83,11 +123,12 @@ export function demoDesk(file:string,reader:()=>any){
    });
  }
  return {send,tick,tab:()=>{lastTab=Date.now()},change:(paused:boolean,muted:boolean)=>{
+   if(!journal||error)return false;
    if(typeof paused==='boolean')data.paused=paused;
    if(typeof muted==='boolean')data.muted=muted;
    return save();
  },report:()=>{
    const r=reader();
-   return {active,ready:!!ready(),error,paused:data.paused,muted:data.muted,stats:r?.demo&&Date.now()-r.updated<4000?r.stats:null,events:data.events.slice(0,30),orders:data.orders.slice(0,10)}
+   return {daily,reportIssue,storage:journal?'SQLite':'Offline',failures,active,ready:!!ready(),error,paused:data.paused,muted:data.muted,stats:r?.demo&&Date.now()-r.updated<4000?r.stats:null,events:data.events.slice(0,30),orders:data.orders.slice(0,10)}
  }};
 }

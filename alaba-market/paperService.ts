@@ -267,7 +267,7 @@ export function installPaper(app:Express,history:SpotHistory,books:()=>Record<st
     catch(e){reason='Paper evaluation error';console.error(reason,e);return}
     try{
       research.tick(observed,beat);
-      desk.tick(approvals.all().slice(0,60),state.rows.slice(0,60),[...state.bot.positions,...state.bot.closedTrades.slice(0,20)]);
+      desk.tick(approvals.all(),state.rows,[...state.bot.positions,...state.bot.closedTrades],research.rows());
     }catch(e){console.error('Delivery journal unavailable',e)}
     try{
       const spec=state.contract;

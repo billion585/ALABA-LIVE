@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import type {Report} from './PaperDesk';
-export type Desk={active:boolean;ready:boolean;paused:boolean;muted:boolean;error:string;
+export type Desk={storage?:string;reportIssue?:string;daily?:Array<{date:string;brokerExits:number;booked:number;notifications:number;n:number;wins:number;gaps:number;net:number;engines:Array<{engine:string;approvals:number;closed:number;score:number}>}>;active:boolean;ready:boolean;paused:boolean;muted:boolean;error:string;
  stats:null|{minimum:number;step:number;brokerIssue?:string;equity:number;balance:number;free:number;margin:number;profit:number;leverage:number;currency:string;
  positions:null|Array<{side:string;volume:number;entry:number;sl:number;tp:number;profit:number;own:boolean}>};
  orders:{broker?:{net:number;swap:number;fill:number;exit?:number;commission:number;slippage:number;protection?:string};id:string;at:number;status:string;ticket?:string;price?:number}[];
@@ -30,6 +30,10 @@ export function Demo({d,offline,alerts}:{d:Report;offline:boolean;alerts:boolean
  {s?.positions?.map((p,i)=><p key={i}>{p.own?'GOLDX':'External'} {p.side} {p.volume} @ {p.entry} / SL {p.sl} / TP {p.tp} / P&amp;L {p.profit}</p>)}
  <div className="gx-line"><b>{offline?'Check service':d.reason}</b><span>Demo cap 0.01 lot / broker SL + TP1 / pause stops new entries</span></div>
  {error&&<p role="alert">{error}</p>}
+ <details><summary className="cursor-pointer py-2">Daily reports / WAT / {desk.storage} {desk.reportIssue}</summary>
+ {desk.daily?.map(r=><div key={r.date} className="py-2"><b>{r.date}</b> / {r.notifications} alerts / {r.brokerExits} broker exits / net {r.booked} {s?.currency}
+ <p>Research TP1 {r.wins}/{r.n} / {r.net}R / {r.gaps} incomplete</p>
+ {r.engines.map(e=><p key={e.engine}>{e.engine} / {e.approvals} approvals / {e.closed} closed observations / {e.score}R</p>)}</div>)}</details>
  <details><summary className="cursor-pointer py-2">Activity / {desk.orders[0]?.status||'No demo orders'} / {desk.events[0]?.title||'No alerts'}</summary>
  {desk.orders.map(o=><p key={o.id}>{new Date(o.at).toLocaleString()} / {o.status} {o.ticket} {o.price} / {o.id} {o.broker&&<span> / Fill {o.broker.fill} / slip {o.broker.slippage} / fees {o.broker.commission} / swap {o.broker.swap} / exit {o.broker.exit??'open'} / booked net {o.broker.net} {o.broker.protection}</span>}</p>)}
  {desk.events.map(e=><p key={e.key}>{new Date(e.at).toLocaleString()} / {e.title} / {e.body} / {e.status} ({e.tries})</p>)}</details>

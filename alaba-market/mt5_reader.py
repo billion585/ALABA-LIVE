@@ -2,6 +2,7 @@
 import hashlib, pathlib, json, os, sys, time, threading
 import MetaTrader5 as mt
 from goldx_protection import reconcile
+from goldx_ticks import Recorder
 
 def emit(**fields):
     print(json.dumps(fields,allow_nan=False),flush=True)
@@ -27,6 +28,7 @@ try:
     broker=[]
     broker_issue=""
     next_sync=0
+    recorder=Recorder()
     seeded=False
     prior=0
     while True:
@@ -58,7 +60,8 @@ try:
                     broker=[]
                     broker_issue='Broker reconciliation pending / '+type(exc).__name__
                 next_sync=time.monotonic()+(3 if positions else 10)
-            stats=dict(broker=broker,brokerIssue=broker_issue,minimum=info.volume_min,step=info.volume_step,balance=account.balance,equity=account.equity,margin=account.margin,free=account.margin_free,
+
+            stats=dict(recorderIssue=recorder.error,broker=broker,brokerIssue=broker_issue,minimum=info.volume_min,step=info.volume_step,balance=account.balance,equity=account.equity,margin=account.margin,free=account.margin_free,
                 profit=account.profit,currency=account.currency,leverage=account.leverage,
                 positions=[dict(side='BUY' if p.type==0 else 'SELL',volume=p.volume,entry=p.price_open,sl=p.sl,tp=p.tp,profit=p.profit,own=p.magic==784921) for p in positions] if positions is not None else None)
         emit(stats=stats,permissions=bool(account.trade_allowed and account.trade_expert and terminal.trade_allowed and not terminal.tradeapi_disabled and mt.symbol_info(symbol).trade_mode==mt.SYMBOL_TRADE_MODE_FULL),exness='exness' in (account.company or '').lower(),depth=depth[:100],demo=account.trade_mode==mt.ACCOUNT_TRADE_MODE_DEMO,symbol=symbol,bid=tick.bid,ask=tick.ask,ts=tick.time_msc,digits=info.digits)
@@ -72,6 +75,7 @@ try:
                     complete=False
             seeded=complete
             refresh_at=time.monotonic()+(60 if complete else 15)
+        if bound and os.environ.get('GOLDX_DEMO')=='1':recorder.poll(mt,symbol)
         time.sleep(.5)
 finally:
     if locals().get('book'): mt.market_book_release(symbol)

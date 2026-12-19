@@ -75,10 +75,13 @@ def main(mt):
     req=prepare(mt,pin,symbol,plan)
     verify(mt,mt.account_info(),pin)
     require(PIN.read_text()==pin and 0<=time.time()*1000-plan['at']<=5000 and 1<=time.gmtime().tm_hour<21,'Expired authorization')
-    desk=json.loads(Path('.paper-3000.json.desk').read_text(encoding='utf8'))
+    from goldx_storage import claim
+    desk=claim(plan)
+    req['comment']=plan['tag']
     require(not desk['paused'] and desk['orders'][0]['status']=='Submitted for checks' and desk['orders'][0]['at']==plan['at'],'Entry cancelled')
     require(mt.positions_get(symbol=symbol)==() and mt.orders_get(symbol=symbol)==(),'Exposure changed')
     verify(mt,mt.account_info(),pin)
+    require(0<=time.time()*1000-plan["at"]<=5000 and 1<=time.gmtime().tm_hour<21,"Expired authorization")
     r=mt.order_send(req)
     if not r:return {'status':'Unknown broker response, inspect MT5'}
     return {'status':'Filled' if r.retcode==mt.TRADE_RETCODE_DONE else 'Inspect broker code '+str(r.retcode),'ticket':str(r.order),'price':r.price,'volume':r.volume}

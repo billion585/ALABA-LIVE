@@ -67,4 +67,43 @@ class BrokerProtection(unittest.TestCase):
         self.assertEqual(summary([a,b],88)['net'],1.62)
         self.assertTrue(summary([a,b],88)['closed'])
         self.assertIsNone(summary([a,b],89))
+class JournalClaims(unittest.TestCase):
+    def test_duplicate_or_paused_submission_is_denied(self):
+        import goldx_storage,sqlite3,tempfile,json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/'desk.sqlite'
+            db=sqlite3.connect(path)
+            db.executescript('CREATE TABLE journal(id INTEGER,body TEXT);CREATE TABLE claims(id TEXT PRIMARY KEY,stamp INTEGER)')
+            plan=dict(tag='test',at=100000)
+            state=dict(paused=True,orders=[dict(**plan,status='Submitted for checks')])
+            db.execute('INSERT INTO journal VALUES(1,?)',(json.dumps(state),))
+            db.commit()
+            with patch.object(goldx_storage,'DESK',path),patch('time.time',return_value=101):
+                self.assertRaises(ValueError,goldx_storage.claim,plan)
+                state['paused']=False
+                db.execute('UPDATE journal SET body=?',(json.dumps(state),))
+                db.commit()
+                self.assertFalse(goldx_storage.claim(plan)['paused'])
+                self.assertRaises(sqlite3.IntegrityError,goldx_storage.claim,plan)
+            db.close()
+class TickRepair(unittest.TestCase):
+    def test_late_history_is_read_again(self):
+        from goldx_ticks import Recorder
+        from unittest.mock import Mock
+        import sqlite3
+        r=Recorder()
+        r.db=sqlite3.connect(':memory:')
+        r.db.execute('create table ticks(symbol text,ms integer)')
+        r.cursor=99000
+        r.cleanup=900000
+        r.db.execute("insert into ticks values('X',98500)")
+        with patch('goldx_ticks.time.time',return_value=100),patch('goldx_ticks.collect') as capture:
+            r.poll(None,'X')
+            self.assertEqual(r.cursor,98500)
+            self.assertEqual(capture.call_count,2)
+            r.next=0
+            r.poll(None,'X')
+            self.assertLess(capture.call_args.args[3],98500)
+        r.db.close()
 if __name__=='__main__':unittest.main()

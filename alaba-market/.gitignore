@@ -15,3 +15,6 @@ coverage/
 
 .goldx-notify/
 __pycache__/
+
+.goldx-worker.mjs
+.goldx-inputs.json

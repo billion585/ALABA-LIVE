@@ -52,7 +52,12 @@ export function Flight({d,offline}:{d:Report;offline:boolean}){
  {o?.checked?<p>Last test {clock(o.checked)} / {Object.entries(o.aiCheck).map(([k,v])=>k+' '+v).join(' / ')}</p>:null}
  {Object.entries(o?.attempts??{}).map(([k,v])=><div key={k}>{k} audit {clock(v.at)} / {v.ok?'answered':'failed, local rules active'}</div>)}
  <AuditCheck/></>}
- {tab===1&&<><p>Forward observations / {cal?.summary.trials??0} sampled minutes / {cal?.pending??0} open / {cal?.summary.n??0} independent results / {cal?.summary.gaps??0} gaps. {cal?.issue}</p>
+ {tab===1&&<><p>Forward observations / {cal?.summary.trials??0} sampled minutes / {(cal?.pending??0)-(cal?.backlog??0)} tracking / {cal?.backlog??0} awaiting tick history / {cal?.summary.n??0} independent results / {cal?.summary.gaps??0} gaps. {cal?.issue}</p>
+ <p>Broker tick archive {cal?.ticks.lastTick?clock(cal.ticks.lastTick):'pending'} / {cal?.review.recovered} paths recovered {cal?.ticks.warning}</p>
+ <p>{Object.entries(cal?.review.loss??{}).map(([k,n])=>k+' '+n).join(' / ')}</p>
+ <details><summary>Paper threshold comparison / no changes to live rules</summary>
+ {cal?.review.comparison.map(r=><p key={r.min}>Score at least {Math.round(r.min*100)} / TP1 {r.wins} of {r.n} / {r.net}R</p>)}
+ {cal?.summary.buckets.map(b=><p key={b.label}>{b.label} / later hits {b.later.wins} of {b.later.n} / {b.calibrated==null?'learning':Math.round(b.rate*100)+'% estimated'}</p>)}</details>
  {cal?.latest.map(r=><div key={r.at}>{clock(r.at)} / {(r.score*100).toFixed(1)} points / {r.reason} / {r.outcome||'Tracking'} {['TP','SL','Timeout'].includes(r.outcome)?r.net.toFixed(2)+'R':''}</div>)}
  {hist&&<details open><summary className="cursor-pointer text-cyan-200">MT5 replay / {hist.count.toLocaleString()} ticks / {hist.evaluations} scans / {new Date(hist.at).toLocaleString()}</summary>
  <p>Research only. Single broker, first eligible tick per minute, no historical news or second feed. Net R uses estimated costs. Stops, TP1 and 30-minute exits use executable quotes. Overlaps and missing paths are excluded.</p>

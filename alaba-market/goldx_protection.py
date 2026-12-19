@@ -3,7 +3,7 @@ import json, math, time
 from pathlib import Path
 from goldx_demo import MAGIC, PIN, verify
 
-DESK=Path('.paper-3000.json.desk')
+from goldx_storage import DESK, snapshot
 
 def tighter(p,q,info,original):
     sign=1 if p.type==0 else -1
@@ -40,16 +40,23 @@ def reconcile(mt,symbol,positions):
     if positions is None or not DESK.exists():return []
     pin=PIN.read_text()
     verify(mt,mt.account_info(),pin)
-    data=json.loads(DESK.read_text(encoding='utf8'))
+    data=snapshot()
     updates=[]
     for row in data['orders']:
-        if not row.get('ticket') or row.get('broker',{}).get('closed'):continue
-        ticket=int(row['ticket'])
+        if row.get('broker',{}).get('closed'):continue
+        ticket=int(row.get('ticket') or 0)
+        if not ticket and row.get('tag') and (row['status']=='Submitted for checks' or 'inspect' in row['status'].lower()):
+            from datetime import datetime,timezone
+            history=mt.history_deals_get(datetime.fromtimestamp(row['at']/1000-60,timezone.utc),datetime.now(timezone.utc))
+            if history is None:raise RuntimeError('Deal history unavailable')
+            matches={d.position_id for d in history if d.symbol==symbol and d.magic==MAGIC and d.entry==0 and d.comment==row['tag']}
+            if len(matches)==1:ticket=matches.pop()
         if ticket<=0:continue
         deals=mt.history_deals_get(position=ticket)
-        if not deals or any(d.symbol!=symbol for d in deals):continue
+        if not deals or any(d.symbol!=symbol for d in deals):raise RuntimeError('Missing deal history')
         item=summary(deals,ticket)
-        if not item:continue
+        if not item:raise RuntimeError('Deal mismatch')
+        item['tag']=row.get('tag')
         updates.append(item)
         if item['closed'] or not row.get('stop'):continue
         p=next((x for x in positions if x.identifier==ticket and x.magic==MAGIC and x.symbol==symbol),None)

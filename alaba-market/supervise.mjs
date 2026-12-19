@@ -1,4 +1,4 @@
-import {existsSync} from 'node:fs';
+import {existsSync,readFileSync,statSync,openSync,closeSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -28,10 +28,20 @@ void startLocalAI();
 let child,stopping=false;
 function stop(){stopping=true;child?.kill()}
 process.once('SIGTERM',stop);process.once('SIGINT',stop);
+function compiled(){
+ try{
+   const built=statSync('.goldx-worker.mjs').mtimeMs;
+   return JSON.parse(readFileSync('.goldx-inputs.json','utf8')).every(p=>statSync(p).mtimeMs<=built);
+ }catch{return false}
+}
 let backoff=3000;
 while(!stopping){
-  child=spawn(process.execPath,['--import','tsx','server.ts','--port',String(port)],{windowsHide:true,stdio:'inherit',
+  const args=compiled()?['.goldx-worker.mjs']:['--import','tsx','server.ts'];
+  const log=openSync('goldx-runtime.log','a');
+  appendFileSync(log,new Date().toISOString()+' Launching '+args.join(' ')+'\n');
+  child=spawn(process.execPath,[...args,'--port',String(port)],{windowsHide:true,stdio:['ignore',log,log],
     env:{...process.env,PORT:String(port),NODE_ENV:'production',HOST:host,GOLDX_DEMO:'1',MT5_READ_ONLY:'1',SPOT_RECORD_ALWAYS:'1'}});
+  closeSync(log);
   const current=child;
   let ended=false,failures=0,ready=false;
   const startupDeadline=Date.now()+180000;
@@ -47,6 +57,7 @@ while(!stopping){
       if(!r.ok||!report.beat||Math.abs(Date.now()-report.beat)>15000)throw Error('Pulse '+r.status+' age '+(Date.now()-report.beat));
       ready=true;failures=0;backoff=3000;
     }catch(error){
+      try{appendFileSync('goldx-runtime.log',new Date().toISOString()+' Pulse '+error.message+'\n')}catch{}
       if(!ready&&Date.now()<startupDeadline)continue;
       console.warn(new Date().toISOString(),'Missing worker heartbeat',++failures,error?.message);
       if(failures>=6&&!ended&&!stopping)current.kill();
