@@ -3,8 +3,10 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
   return {
+    publicDir: mode === 'vercel' ? false : 'public',
+    plugins: [react(), tailwindcss()],
     build: {emptyOutDir:false,rolldownOptions:{output:{codeSplitting:{groups:[
       {name:'charts',test:/lightweight-charts|fancy-canvas/},
       {name:'firebaseAuth',priority:20,test:/@firebase[\\/]auth/},
@@ -12,7 +14,6 @@ export default defineConfig(() => {
       {name:'react',test:/node_modules[\\/]react/},
       {name:'icons',test:/lucide-react/}
     ]}}}},
-    plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

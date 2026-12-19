@@ -1,0 +1,14 @@
+**/.env*
+**/.paper-*
+**/.spot-bars*
+**/*.sqlite*
+**/*.log
+**/*.key
+**/*.crt
+**/node_modules
+**/.goldx-*
+**/dist
+**/dist-vercel
+**/__pycache__
+alaba-market/*.py
+alaba-market/public/assets/aistudio

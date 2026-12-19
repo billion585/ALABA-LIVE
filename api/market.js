@@ -1,0 +1,45 @@
+// Stateless public market data only. No forwarding of client URLs or credentials.
+const symbol = 'SWISSQUOTE:XAUUSD';
+let pending;
+async function spot() {
+  const r = await fetch('https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD', {
+    signal: AbortSignal.timeout(2500), redirect: 'error'
+  });
+  if (!r.ok) return null;
+  const servers = await r.json();
+  const now = Date.now();
+  let best = null;
+  for (const server of servers) {
+    const ts = server?.ts;
+    if (!Number.isSafeInteger(ts) || ts > now || now - ts > 5000) continue;
+    for (const p of server.spreadProfilePrices || []) {
+      const bid = Number(p.bid), ask = Number(p.ask);
+      if (!(bid > 500 && ask > bid && ask - bid <= 2.5)) continue;
+      if (best && best.spread <= ask - bid) continue;
+      const price = (bid + ask) / 2;
+      best = { symbol, bid, ask, price, spread: ask - bid, timestamp: ts,
+        provider: 'Swissquote Institutional Spot (XAU/USD)', source: 'Swissquote Physical Spot BBO',
+        high24h: price, low24h: price, technicalRating: 0 };
+    }
+  }
+  return best;
+}
+
+module.exports = async function market(req, res) {
+  res.setHeader('Cache-Control','no-store');
+  const {route, symbol: requested} = req.query;
+  if (req.method !== 'GET' || !['health','tradingview/quote','tradingview/multi-quotes'].includes(route)) {
+    return res.status(404).json({error:'Local terminal feature'});
+  }
+  if (route === 'tradingview/quote' && requested !== symbol) {
+    return res.status(503).json({error:'Select Swissquote in the web dashboard'});
+  }
+  pending ??= spot().catch(() => null).finally(() => { pending = null; });
+  const quote = await pending;
+  if (route === 'health') return res.json({ok:true, env:'vercel', marketReady:false,
+    freshSpotFeeds:quote ? 1 : 0, swissStatus:quote ? 'Fresh' : 'No fresh book',
+    scannerStatus:'Local only', terminal:{state:'Local only'}, timestamp:Date.now()});
+  if (route === 'tradingview/multi-quotes') return res.json(quote ? {[symbol]:quote} : {});
+  if (!quote) return res.status(503).json({error:'No fresh gold quote'});
+  return res.json(quote);
+};

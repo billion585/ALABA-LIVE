@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "build:vercel": "vite build --mode vercel --outDir dist-vercel --emptyOutDir && node -e \"require('node:fs').copyFileSync('public/goldx-notifications.js','dist-vercel/goldx-notifications.js')\"",
     "test": "node --import tsx --test evidence.test.mjs spot.test.mjs",
     "test:browser": "node browser.test.mjs",
     "monitor": "node monitor.mjs",
