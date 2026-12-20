@@ -6,7 +6,7 @@ export type Desk={storage?:string;reportIssue?:string;daily?:Array<{date:string;
  orders:{broker?:{net:number;swap:number;fill:number;exit?:number;commission:number;slippage:number;protection?:string};id:string;at:number;status:string;ticket?:string;price?:number}[];
  events:{title:string;body:string;at:number;status:string;tries:number;key:string}[]};
 async function update(body:object){
- const r=await fetch('/api/paper/desk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const r=await fetch('/api/demo/desk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(!r.ok)throw Error();
 }
 export function Demo({d,offline,alerts}:{d:Report;offline:boolean;alerts:boolean}){
@@ -19,15 +19,15 @@ export function Demo({d,offline,alerts}:{d:Report;offline:boolean;alerts:boolean
  },[desk?.active,alerts]);
  if(!desk?.active)return null;
  async function change(body:object){try{await update(body);set('')}catch{set('Update failed. Check the server before continuing.')}}
- const label=offline?'Offline':desk.error|| (desk.paused?'Demo paused':!d.enabled?'Entries paused':!s?'Account unverified':s.positions?.length?'Position open':!desk.ready?'MT5 checks pending':'Armed / gated');
- return <section className="gx-panel" aria-label="GOLDX demo terminal">
- <div className="gx-line"><strong>GOLDX / MT5 DEMO</strong><b className="text-teal-200">{label}</b>
+ const label=offline?'Offline':desk.error|| (desk.paused?'Demo paused':!s?'Account unverified':s.positions?.length?'Position open':!desk.ready?'MT5 checks pending':'Armed / gated');
+ return <section className="gx-panel" aria-label="AUREL demo terminal">
+ <div className="gx-line"><strong>AUREL / MT5 DEMO</strong><b className="text-teal-200">{label}</b>
  <button disabled={offline} onClick={()=>change({paused:!desk.paused})}>{desk.paused?'Arm demo':'Pause demo'}</button>
  <button onClick={()=>change({muted:!desk.muted})}>{desk.muted?'Enable Windows alerts':'Mute Windows alerts'}</button></div>
  <div className="gx-cards">{['Equity','Balance','Floating P&L','Free margin','Used margin','Leverage'].map((name,i)=>
  <div className="rounded-lg bg-slate-950/60 p-2" key={name}><small>{name}</small><div className={'font-bold text-base '+(i===0?'text-amber-300':'text-white')}>{s?(i===5?'1:'+s.leverage:[s.equity,s.balance,s.profit,s.free,s.margin][i].toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+s.currency):'--'}</div></div>)}</div>
  {s&&<p>Minimum {s.minimum} / step {s.step} lot / full TP1 / entry protection +1R / trailing +1.25R {s.brokerIssue}</p>}
- {s?.positions?.map((p,i)=><p key={i}>{p.own?'GOLDX':'External'} {p.side} {p.volume} @ {p.entry} / SL {p.sl} / TP {p.tp} / P&amp;L {p.profit}</p>)}
+ {s?.positions?.map((p,i)=><p key={i}>{p.own?'AUREL':'External'} {p.side} {p.volume} @ {p.entry} / SL {p.sl} / TP {p.tp} / P&amp;L {p.profit}</p>)}
  <div className="gx-line"><b>{offline?'Check service':d.reason}</b><span>Demo cap 0.01 lot / broker SL + TP1 / pause stops new entries</span></div>
  {error&&<p role="alert">{error}</p>}
  <details><summary className="cursor-pointer py-2">Daily reports / WAT / {desk.storage} {desk.reportIssue}</summary>

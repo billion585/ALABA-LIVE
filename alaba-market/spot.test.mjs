@@ -107,7 +107,7 @@ test('fresh fallback respects provider, pin, expiry and time skew',()=>{
  assert.equal(sourceTime(11000,now),now);
 });
 
-import {continuous,settingsValid} from './paperService.ts';
+import {continuous,settingsValid} from './demoService.ts';
 import {createInitialBotState,processCandidateForExecution,updatePositionsWithQuote} from './src/engine/botEngine.ts';
 import {calculatePreciseSetupLevels} from './src/engine/riskEngine.ts';
 import {commentary} from './localCommentary.ts';
@@ -156,29 +156,18 @@ test('five-engine parity in daylight and rollover protection at night',()=>{
  }finally{Date.now=real}
 });
 
-import {installPaper} from './paperService.ts';
+import {installDemo} from './demoService.ts';
 import {writeFileSync,readFileSync,unlinkSync} from 'node:fs';
-test('background worker restores a paused account, manages TP1 and closes the runner after restart',t=>{
+test('demo migration preserves the old archive without importing simulated positions',t=>{
   t.mock.timers.enable({apis:['setInterval','setTimeout']});
   const file='node_modules/.paper-fixture-'+process.pid+'.json';
-  const book={...q,timestamp:Date.now()};
-  const levels=calculatePreciseSetupLevels('BUY',book.ask,1998.2,.2,risk);
-  const bot=processCandidateForExecution(createInitialBotState(),{id:'test',status:'BUY QUALIFIED',quoteSnapshot:book,levels},risk);
-  bot.enabled=false;
-  writeFileSync(file,JSON.stringify({version:1,bot,risk:{...risk,equity:10000,lotCap:1},source:q.provider,entries:1,revision:0,rows:[]}));
-  t.after(()=>unlinkSync(file));
-  let price=levels.tp1Price,ts=Date.now()-200;
-  const launch=()=>installPaper({get(){},post(){}},new SpotHistory(),()=>({[q.symbol]:{...book,price,bid:price,ask:price+.2,timestamp:ts}}),()=>null,34180,file);
-  launch();t.mock.timers.tick(1000);
-  const restored=()=>JSON.parse(readFileSync(file,'utf8')).bot;
-  assert.equal(restored().positions[0].tp1Hit,true);
-  assert.ok(restored().positions[0].stopLoss>=book.ask);
-  t.mock.timers.reset();t.mock.timers.enable({apis:['setInterval','setTimeout']});
-  price=levels.tp3Price;ts=Date.now();
-  launch();t.mock.timers.tick(1000);
-  assert.equal(restored().closedTrades[0].status,'CLOSED_TP3');
-  assert.equal(restored().positions.length,0);
-  assert.equal(restored().enabled,false);
+  const archive=JSON.stringify({version:1,bot:{enabled:false,positions:[{id:'old'}]},risk:{...risk,equity:10000,lotCap:1},rows:[]});
+  writeFileSync(file,archive);t.after(()=>unlinkSync(file));
+  const routes={};
+  installDemo({get(k,f){routes[k]=f},post(){}},new SpotHistory(),()=>({}),()=>null,34180,file);
+  assert.ok(routes['/api/demo']);assert.equal(routes['/api/paper'],undefined);
+  assert.equal(readFileSync(file,'utf8'),archive);
+
 });
 
 import {forward} from './src/engine/forward.ts';
@@ -452,4 +441,22 @@ test('Exness regular gold break hint follows New York DST with Lagos display',()
  assert.equal(goldPause(Date.parse('2026-12-17T23:02:00Z')),'');
  assert.match(goldPause(Date.parse('2026-07-16T21:10:00Z')),/23:02 WAT/);
  assert.match(goldPause(Date.parse('2026-12-19T12:00:00Z')),/weekend/);
+});
+
+import {entryWindow} from './src/engine/session.ts';
+import {evaluateCalendarBlackoutWindow} from './src/services/newsCalendarService.ts';
+test('Friday pause rolls through Sunday into Monday review',()=>{
+  for(const t of ['2026-12-18T21:00Z','2026-12-19T12:00Z','2026-12-20T23:59Z']){
+    const w=entryWindow(Date.parse(t));
+    assert.ok(w.paused);
+    assert.equal(w.next,Date.parse('2026-12-21T01:00Z'));
+  }
+  assert.equal(entryWindow(Date.parse('2026-12-21T01:00Z')).paused,false);
+});
+test('old and future calendar timestamps cannot be live',()=>{
+  for(const offset of [-960000,60000])assert.equal(evaluateCalendarBlackoutWindow([],true,'test',Date.now()+offset,'LIVE').status,'UNAVAILABLE');
+});
+test('one session of clustered outcomes cannot qualify',()=>{
+  const clustered=rows.map((r,i)=>({...r,generatedAt:now-(36-i)*20000,resolvedAt:now-(36-i)*20000+10000}));
+  assert.equal(fit(clustered,signal).allowed,false);
 });

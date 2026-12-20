@@ -20,7 +20,7 @@ export function breaker(trades:Position[],balance:number,daily:number,limit:numb
  return {until:0,reason:''};
 }
 // Replay a retest with two consecutive executable improvements. Do not extend beyond recorded ticks.
-export function challenger(p:Probe,buffer:number){
+export function challenger(p:Probe,buffer:number,strict=false){
  if(!p.structure||p.structure<=0||!p.end||p.gap||!Number.isFinite(p.result)||!(p.unit>0)||p.cost<0)return null;
  if(['Failed breakout','Extended','Retraced'].includes(p.pattern))return 0;
  const d=p.side,mark=(i:number)=>p.path[i][d===1?1:2];
@@ -31,6 +31,8 @@ export function challenger(p:Probe,buffer:number){
      if(ts-p.start>30000||i===p.path.length-1)return 0;
      if(d*(mark(i)-mark(0))<=-.15*p.unit)dip=true;
      if(!dip||i<2||d*(mark(i)-mark(i-1))<=0||d*(mark(i-1)-mark(i-2))<=0||d*(mark(i)-mark(0))<0)continue;
+     // Research only. Require progress beyond the original quote after costs.
+     if(strict && (a-b+p.cost>.25*p.unit || d*(mark(i)-mark(0))<a-b+p.cost))continue;
      entry=d===1?a:b;
      risk=Math.max(p.unit,p.structure+d*(entry-mark(0))+buffer*p.unit+a-b+p.cost);
      if(risk>3*p.unit)return 0;

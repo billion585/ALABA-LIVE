@@ -4,7 +4,7 @@ import {localReader} from './mt5Reader';
 import {snapshot} from './src/engine/auditSnapshot';
 import {usable} from './src/engine/evidence';
 import {configuredCommentary,primaryAudit} from './localCommentary';
-import {installPaper} from './paperService';
+import {installDemo} from './demoService';
 import {sourceTime,coherentBook,currentBooks} from './src/engine/feedRouter';
 import {readFileSync,existsSync} from 'node:fs';
 import {writeFile,rename} from 'node:fs/promises';
@@ -1556,14 +1556,15 @@ interface CalendarCache {
 }
 
 let economicCalendarCache: CalendarCache | null = null;
-const CALENDAR_CACHE_TTL_MS = 15 * 60 * 1000;
-const GOLD_CATALYST_REGEX = /(cpi|nfp|non-farm|fomc|powell|fed |ppi|pce|gdp|retail sales|unemployment|jobless|ism|jolts|interest rate|federal funds|treasury)/i;
+const CALENDAR_CACHE_TTL_MS = 3 * 60 * 1000;
+import loadCalendar from './calendar.cjs';
 
 function liveBooks(){return currentBooks(multiQuotesCache?.data??{},mt5BridgeLatestQuote,Date.now())}
 const healthy=watch(app,()=>({feeds:Object.keys(liveBooks()).length,
   archive:archiveHealth,reader:{...localMT5,stats:undefined}}),process.env.LOCAL_QA==='1');
 if(process.env.HOST==='127.0.0.1'){
-  installPaper(app,history,liveBooks,()=>economicCalendarCache,PORT,process.env.LOCAL_QA==='1'?'':path.join(__dirname,'.paper-'+PORT+'.json'),healthy,()=>localMT5);
+  app.use('/api/paper',(_req,res)=>res.sendStatus(410));
+  installDemo(app,history,liveBooks,()=>economicCalendarCache,PORT,process.env.LOCAL_QA==='1'?'':path.join(__dirname,'.paper-'+PORT+'.json'),healthy,()=>localMT5);
 }
 app.get('/api/economic-calendar', async (_req, res) => {
   const now = Date.now();
@@ -1571,115 +1572,10 @@ app.get('/api/economic-calendar', async (_req, res) => {
     return res.json(economicCalendarCache);
   }
 
-  const collected: any[] = [];
-  let activeSource = 'TradingView Live US Economic Calendar';
-
-  // Primary source: Official TradingView Live US Economic Calendar (high reliability, zero 429 rate-limits)
-  try {
-    const fromIso = new Date(now - 24 * 60 * 60 * 1000).toISOString();
-    const toIso = new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString();
-    const tvCalUrl = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&countries=US`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const r = await fetch(tvCalUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; GOLDXGoldQuant/2.0)',
-        Origin: 'https://www.tradingview.com',
-        Referer: 'https://www.tradingview.com/',
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (r.ok) {
-      const payload = await r.json();
-      const rawList = Array.isArray(payload?.result) ? payload.result : [];
-      for (const item of rawList) {
-        if (!item || item.country !== 'US') continue;
-        const importance = Number(item.importance);
-        const impact = importance >= 1 ? 'High' : importance === 0 ? 'Medium' : 'Low';
-        if (impact !== 'High' && impact !== 'Medium') continue;
-        const ts = Date.parse(item.date);
-        if (!Number.isFinite(ts)) continue;
-        const title = String(item.title || item.indicator || 'USD Economic Release').slice(0, 120);
-        const unit = typeof item.unit === 'string' ? item.unit : '';
-        const formatVal = (v: unknown) =>
-          v === null || v === undefined || v === '' ? '—' : `${v}${unit}`.slice(0, 32);
-
-        collected.push({
-          id: String(item.id || `${ts}_${title.replace(/[^a-zA-Z0-9]/g, '').slice(0, 24)}`).slice(0, 64),
-          title,
-          country: 'USD',
-          impact,
-          timestampMs: ts,
-          dateIso: new Date(ts).toISOString(),
-          forecast: formatVal(item.forecast),
-          previous: formatVal(item.previous),
-          isGoldCatalyst: GOLD_CATALYST_REGEX.test(title) || impact === 'High',
-        });
-      }
-    }
-  } catch {}
-
-  // Secondary fallback: ForexFactory weekly feed
-  if (collected.length === 0) {
-    activeSource = 'ForexFactory Live USD Calendar';
-    const ffUrls = ['https://nfs.faireconomy.media/ff_calendar_thisweek.json'];
-    for (const url of ffUrls) {
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 4000);
-        const r = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GOLDXGoldQuant/2.0)' },
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
-        if (r.ok) {
-          const rawList = await r.json();
-          if (Array.isArray(rawList)) {
-            for (const item of rawList) {
-              if (!item || item.country !== 'USD') continue;
-              const impact = item.impact === 'High' ? 'High' : item.impact === 'Medium' ? 'Medium' : 'Low';
-              if (impact !== 'High' && impact !== 'Medium') continue;
-              const ts = Date.parse(item.date);
-              if (!Number.isFinite(ts)) continue;
-              const title = String(item.title || 'USD Economic Release').slice(0, 120);
-              collected.push({
-                id: `${ts}_${title.replace(/[^a-zA-Z0-9]/g, '').slice(0, 24)}`,
-                title,
-                country: 'USD',
-                impact,
-                timestampMs: ts,
-                dateIso: new Date(ts).toISOString(),
-                forecast: String(item.forecast || '—').slice(0, 32),
-                previous: String(item.previous || '—').slice(0, 32),
-                isGoldCatalyst: GOLD_CATALYST_REGEX.test(title) || impact === 'High',
-              });
-            }
-          }
-        }
-      } catch {}
-    }
-  }
-
-  if (collected.length > 0) {
-    const uniqueMap = new Map<string, any>();
-    for (const ev of collected) {
-      uniqueMap.set(ev.id, ev);
-    }
-    const sorted = Array.from(uniqueMap.values()).sort((a, b) => a.timestampMs - b.timestampMs);
-    economicCalendarCache = {
-      events: sorted,
-      fetchedAt: now,
-      source: activeSource,
-    };
-    return res.json(economicCalendarCache);
-  }
-
-  if (economicCalendarCache && now - economicCalendarCache.fetchedAt < 6 * 60 * 60 * 1000) {
-    return res.json(economicCalendarCache);
-  }
-
+  res.set("Cache-Control","no-store");
+  const fresh = await loadCalendar(now);
+  if (fresh) { economicCalendarCache=fresh; return res.json(fresh); }
+  if (economicCalendarCache && now-economicCalendarCache.fetchedAt < 900000) return res.json(economicCalendarCache);
   return res.status(503).json({
     events: [],
     fetchedAt: now,

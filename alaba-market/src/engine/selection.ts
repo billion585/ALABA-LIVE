@@ -1,3 +1,4 @@
+import {entryWindow} from './session';
 import {momentumGate,entryQuality} from './impulse';
 import type {MarketQuote, TradingViewQuote, Candle, EconomicCalendarState, SetupOutcomeRecord as Signal, AccountRiskConfig} from '../types/trading';
 import {usable} from './evidence';
@@ -34,14 +35,21 @@ export function fit(rows:Signal[],signal:Signal){
   });
   const stressLower=lower(stressed);
   const score=Math.min(lower(train),lower(holdout),stressLower);
-  const allowed=net.length>=30 && score>0 && session.length>=5 && mean(session)>0 &&
+  // Require stressed holdout profits to survive removing the best UTC day.
+  const days=new Map<number,number>();
+  stressed.forEach((r,i)=>{
+    const day=Math.floor(sample[split+i].generatedAt/86400000);
+    days.set(day,(days.get(day)??0)+r);
+  });
+  const daily=[...days.values()];
+  const withoutBestDay=daily.reduce((a,b)=>a+b,0)-Math.max(0,...daily);
+  const allowed=days.size>=3 && withoutBestDay>0 && net.length>=30 && score>0 && session.length>=5 && mean(session)>0 &&
     mean(net.slice(-5))>0 && net.slice(-3).some(r=>r>0);
-  return {allowed,score,stressLower,count:net.length,holdout:mean(holdout)};
+  return {allowed,withoutBestDay,holdoutDays:days.size,score,stressLower,count:net.length,holdout:mean(holdout)};
 }
 
 export function rolloverBlocked(now:number){
-  const hour=new Date(now).getUTCHours();
-  return hour>=21||hour<1;
+  return entryWindow(now).paused;
 }
 
 export function select(rows:Signal[],regime:string,q:MarketQuote,bars:Candle[],peers:TradingViewQuote[],
@@ -70,7 +78,7 @@ export function select(rows:Signal[],regime:string,q:MarketQuote,bars:Candle[],p
   if(!ranked.length){
     const count=Math.max(...evaluated.map(x=>x.model.count));
     return stop(count<30?'Learning from matching outcomes ('+count+'/30 minimum)':
-      'Evidence failed / training, cost stress, holdout, session or recent outcomes');
+      'Evidence failed / training, cost stress, day concentration, holdout, session or recent outcomes');
   }
   let qualityReason:string|null=null;
   for(const {signal,model} of ranked){

@@ -52,7 +52,7 @@ while(!stopping){
     await wait(10000);
     if(ended||stopping)break;
     try{
-      const r=await fetch('http://127.0.0.1:3000/api/paper/pulse',{signal:AbortSignal.timeout(9000)});
+      const r=await fetch('http://127.0.0.1:3000/api/demo/pulse',{signal:AbortSignal.timeout(9000)});
       const report=await r.json();
       if(!r.ok||!report.beat||Math.abs(Date.now()-report.beat)>15000)throw Error('Pulse '+r.status+' age '+(Date.now()-report.beat));
       ready=true;failures=0;backoff=3000;

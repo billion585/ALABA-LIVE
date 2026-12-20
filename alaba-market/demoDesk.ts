@@ -7,7 +7,7 @@ import type {Position,AccountRiskConfig,SetupOutcomeRecord} from './src/types/tr
 import type {Watch} from './src/engine/approvalWatch';
 
 type Notice={key:string;title:string;body:string;at:number;tries:number;status:string;next:number};
-type Receipt={tag?:string;stop?:number;side?:string;expected?:number;broker?:any;id:string;at:number;status:string;ticket?:string;price?:number};
+type Receipt={quoteAge?:number;newsBlocked?:boolean;tag?:string;stop?:number;side?:string;expected?:number;broker?:any;id:string;at:number;status:string;ticket?:string;price?:number};
 export type Store={events:Notice[];orders:Receipt[];muted:boolean;paused:boolean};
 export function demoDesk(file:string,reader:()=>any){
  const path=file+'.desk',active=!!file&&process.env.LOCAL_QA!=='1'&&process.env.HOST==='127.0.0.1'&&process.env.GOLDX_DEMO==='1';
@@ -64,11 +64,11 @@ export function demoDesk(file:string,reader:()=>any){
    data.events.unshift({key,title,body,at,tries:0,next:now+5000,status:data.muted?'Muted':first&&at<now-60000?'History':'Queued'});
    return true;
  }
- function send(p:Position,risk:AccountRiskConfig,at:number){
+ function send(p:Pick<Position,"id"|"symbol"|"direction"|"entryPrice"|"originalStopLoss"|"tp1"|"initialLots"|"confirmedBy"> & {links:string[]},risk:AccountRiskConfig,at:number,newsBlocked?:boolean){
    if(!active||error||data.orders.some(o=>o.id===p.id))return;
-   const ok=ready()&&p.symbol==='MT5:XAUUSD'&&p.confirmedBy?.includes('DECISION_ENGINE')&&p.confirmedBy.length>=2&&p.review?.links?.length;
+   const ok=ready()&&p.symbol==='MT5:XAUUSD'&&p.confirmedBy?.includes('DECISION_ENGINE')&&p.confirmedBy.length>=2&&p.links.length && !newsBlocked && Date.now()>=at && Date.now()-at<5000;
    const tag="GX"+createHash("sha256").update(p.id).digest("hex").slice(0,20);
-   const order:Receipt={tag,id:p.id,at,stop:p.originalStopLoss,expected:p.entryPrice,side:p.direction,status:ok?'Submitted for checks':'Skipped / demo unavailable or unverified'};
+   const order:Receipt={quoteAge:Date.now()-at,newsBlocked,tag,id:p.id,at,stop:p.originalStopLoss,expected:p.entryPrice,side:p.direction,status:ok?'Submitted for checks':'Skipped / demo unavailable or unverified'};
    data.orders.unshift(order);
    if(!save()){order.status='Cancelled / journal unavailable';return}
    if(!ok)return;
@@ -122,7 +122,20 @@ export function demoDesk(file:string,reader:()=>any){
        n.status=err?n.tries>=3?'Failed':'Queued':'Windows accepted';busy=false;save();
    });
  }
- return {send,tick,tab:()=>{lastTab=Date.now()},change:(paused:boolean,muted:boolean)=>{
+ return {send,tick,history:()=>data.orders.filter(o=>o.broker?.closed).map(o=>({
+   id:o.id,symbol:'MT5:XAUUSD',openTime:o.at,closeTime:o.broker.exitAt,direction:o.side,
+   realizedPnL:o.broker.net,status:o.broker.net<0?'CLOSED_SL':'CLOSED_TP1',
+   entryPrice:o.broker.fill,originalStopLoss:o.stop,initialLots:o.broker.volume,contractAtEntry:100
+ } as Position)).sort((a,b)=>b.closeTime!-a.closeTime!),audit:()=>{
+   const filled=data.orders.filter(o=>o.ticket||o.broker);
+   const tickets=filled.map(o=>o.ticket).filter(Boolean);
+   return {receipts:filled.length,unknown:filled.filter(o=>o.quoteAge==null||o.newsBlocked==null).length,
+     stale:filled.filter(o=>o.quoteAge!=null&&(o.quoteAge<0||o.quoteAge>=5000)).length,
+     news:filled.filter(o=>o.newsBlocked).length,
+     repeated:Math.max(tickets.length-new Set(tickets).size,filled.length-new Set(filled.map(o=>o.id)).size),
+     exits:filled.filter(o=>o.broker?.closed).slice(0,20).map(o=>({id:o.id,at:o.broker.exitAt,net:o.broker.net,
+       slip:o.broker.slippage,delay:o.quoteAge}))};
+ },tab:()=>{lastTab=Date.now()},change:(paused:boolean,muted:boolean)=>{
    if(!journal||error)return false;
    if(typeof paused==='boolean')data.paused=paused;
    if(typeof muted==='boolean')data.muted=muted;

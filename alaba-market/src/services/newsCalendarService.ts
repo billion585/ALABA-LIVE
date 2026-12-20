@@ -16,6 +16,7 @@ export function evaluateCalendarBlackoutWindow(
   status: EconomicCalendarState['status']
 ): EconomicCalendarState {
   const now = Date.now();
+  if (!Number.isFinite(lastFetchedAt) || lastFetchedAt > now || now-lastFetchedAt >= 900000) status='UNAVAILABLE';
   const highImpactUsd = events
     .filter((e) => e.impact === 'High' && e.country === 'USD')
     .sort((a, b) => a.timestampMs - b.timestampMs);
@@ -26,8 +27,8 @@ export function evaluateCalendarBlackoutWindow(
   for (const ev of highImpactUsd) {
     const delta = ev.timestampMs - now;
     if (Math.abs(delta) <= BLACKOUT_WINDOW_MS) {
-      activeBlackoutEvent = ev;
-      break;
+      activeBlackoutEvent ??= ev;
+      continue;
     }
     if (delta > 0 && !nextHighImpactEvent) {
       nextHighImpactEvent = ev;
@@ -60,18 +61,19 @@ export async function fetchEconomicCalendarState(
 ): Promise<EconomicCalendarState> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 8500);
     const res = await fetch('/api/economic-calendar', { signal: controller.signal });
     clearTimeout(timer);
 
     if (res.ok) {
       const data = await res.json();
       const events: EconomicCalendarEvent[] = Array.isArray(data.events) ? data.events : [];
+      if (!events.length || !events.every(e=>Number.isFinite(e.timestampMs))) throw Error();
       return evaluateCalendarBlackoutWindow(
         events,
         autoBlackoutEnabled,
         data.source || 'ForexFactory Live USD Calendar',
-        data.fetchedAt || Date.now(),
+        data.fetchedAt,
         'LIVE'
       );
     }

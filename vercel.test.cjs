@@ -33,3 +33,12 @@ test('preserves broker time, rejects stale, future, crossed and missing quotes',
     assert.equal((await call('tradingview/quote')).code,503);
   }
 });
+
+test('web calendar falls back to scheduled USD releases',async t=>{
+  const date=new Date(Date.now()+3600000).toISOString();
+  t.mock.method(global,'fetch',async url=>url.includes('tradingview')?{ok:false}:
+    {ok:true,json:async()=>[{date,country:'USD',impact:'High',title:'CPI'},{date,country:'EUR',impact:'High'}]});
+  const r=await call('economic-calendar');
+  assert.equal(r.code,200);
+  assert.deepEqual(r.data.events.map(e=>e.title),['CPI']);
+});

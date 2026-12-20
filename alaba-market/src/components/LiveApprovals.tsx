@@ -9,8 +9,8 @@ export function LiveApprovals({data,offline,history=false}:{data?:ApprovalReport
  const rows=history?items:[...watching,...last.slice(0,1)];
  return <section className="my-3 rounded-xl border border-cyan-900 bg-slate-950 p-3 text-xs" data-testid={history?'approval-history':'approval-live'}>
  <div className="flex flex-wrap gap-3 items-center"><strong className="text-cyan-300">Engine approvals / {watching.length} active</strong>
- <span>{data?.count??0} recorded</span><a className="ml-auto text-teal-300" href="/api/paper/approvals" download>Download full journal</a></div>
- <p className="my-2 text-slate-400">Observation only · Paper fills have their own ledger. Pending entries expire after 60s. Times are local.</p>
+ <span>{data?.count??0} recorded</span><a className="ml-auto text-teal-300" href="/api/demo/approvals" download>Download full journal</a></div>
+ <p className="my-2 text-slate-400">Observation only · Check MT5 for actual fills. Pending entries expire after 60s. Times are local.</p>
  {(offline||data?.error||queued>0)&&<p className="text-amber-300">{offline?'Service offline · last known data ':''}{data?.error} {queued?queued+' approvals waiting to sync':''}</p>}
  {!rows.length&&<p>No recorded approvals yet.</p>}
  <div className="max-h-96 overflow-auto">{rows.map(w=>{
